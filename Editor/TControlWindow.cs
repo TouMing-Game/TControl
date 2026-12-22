@@ -13,6 +13,8 @@ namespace TControl
     {
         // 主窗口模板的 GUID，用于兼容 Assets 和 Package Manager 安装路径。
         private const string WindowUxmlGuid = "5df9cc5339abcc94c8d4a044d8b91f6b";
+        // 套件图标随 TDebug 发布，按 GUID 查找以兼容不同安装位置。
+        private const string SuiteIconGuid = "6ed99c7321c34b93a506c32ed0c826fb";
         // 通过模板定位同目录下的输入布局和行模板。
         internal static string Root
         {
@@ -76,9 +78,17 @@ namespace TControl
         [MenuItem("Window/TControl")]
         public static void Open()
         {
-            var window = GetWindow<TControlWindow>("TControl");
+            var window = GetWindow<TControlWindow>();
             window.minSize = new Vector2(780, 480);
             window.Show();
+        }
+
+        // 在停靠页签首次可见前设置标题，后台恢复的窗口也能显示图标。
+        private void OnEnable()
+        {
+            string iconPath = AssetDatabase.GUIDToAssetPath(SuiteIconGuid);
+            var icon = string.IsNullOrEmpty(iconPath) ? null : AssetDatabase.LoadAssetAtPath<Texture2D>(iconPath);
+            titleContent = new GUIContent("TControl", icon);
         }
 
         // 从模板读取固定控件。
@@ -105,7 +115,16 @@ namespace TControl
         public void CreateGUI()
         {
             rootVisualElement.Clear();
-            AssetDatabase.LoadAssetAtPath<VisualTreeAsset>(Root + "TControl.uxml").CloneTree(rootVisualElement);
+            AssetDatabase
+                .LoadAssetAtPath<VisualTreeAsset>(Root + "TControl.uxml")
+                .CloneTree(rootVisualElement);
+            if (titleContent.image is Texture2D icon)
+            {
+                rootVisualElement
+                    .Q("suite-icon")
+                    .style.backgroundImage = icon;
+            }
+
             Directory.CreateDirectory(Files.Folder);
             _caps = DefaultLayout();
             Guard(() =>

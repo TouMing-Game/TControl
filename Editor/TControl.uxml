@@ -3,15 +3,15 @@
     <ui:Style src="TControl.uss" />
     <ui:VisualElement class="panel">
         <ui:VisualElement class="header">
-            <ui:VisualElement class="side">
-                <ui:Label name="brand" text="TControl" />
-            </ui:VisualElement>
+            <ui:VisualElement name="suite-icon" class="suite-icon" picking-mode="Ignore" />
+            <ui:Label name="brand" text="TControl" />
+            <ui:VisualElement class="divider" />
             <ui:VisualElement class="tabs">
                 <ui:Button name="keyboard" text="键盘"/>
                 <ui:Button name="pad" text="手柄"/>
                 <ui:Button name="touch" text="触屏"/>
             </ui:VisualElement>
-            <ui:VisualElement class="side right">
+            <ui:VisualElement class="right">
                 <ui:Button name="stop" text="全部释放" />
             </ui:VisualElement>
         </ui:VisualElement>
