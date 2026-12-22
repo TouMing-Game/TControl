@@ -13,8 +13,8 @@ namespace TControl
     {
         // 主窗口模板的 GUID，用于兼容 Assets 和 Package Manager 安装路径。
         private const string WindowUxmlGuid = "5df9cc5339abcc94c8d4a044d8b91f6b";
-        // 套件图标随 TDebug 发布，按 GUID 查找以兼容不同安装位置。
-        private const string SuiteIconGuid = "6ed99c7321c34b93a506c32ed0c826fb";
+        // 窗口页签与标题栏共用本插件的图标，按 GUID 兼容不同安装位置。
+        private const string WindowIconGuid = "cb1822758719431c995390d0e5533a1b";
         // 通过模板定位同目录下的输入布局和行模板。
         internal static string Root
         {
@@ -86,7 +86,7 @@ namespace TControl
         // 在停靠页签首次可见前设置标题，后台恢复的窗口也能显示图标。
         private void OnEnable()
         {
-            string iconPath = AssetDatabase.GUIDToAssetPath(SuiteIconGuid);
+            string iconPath = AssetDatabase.GUIDToAssetPath(WindowIconGuid);
             var icon = string.IsNullOrEmpty(iconPath) ? null : AssetDatabase.LoadAssetAtPath<Texture2D>(iconPath);
             titleContent = new GUIContent("TControl", icon);
         }
