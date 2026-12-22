@@ -1,0 +1,160 @@
+<ui:UXML xmlns:ui="UnityEngine.UIElements">
+    <ui:Template name="Pad" src="Gamepad.uxml" />
+    <ui:Style src="TControl.uss" />
+    <ui:VisualElement class="panel">
+        <ui:VisualElement class="header">
+            <ui:VisualElement class="side">
+                <ui:Label name="brand" text="TControl" />
+            </ui:VisualElement>
+            <ui:VisualElement class="tabs">
+                <ui:Button name="keyboard" text="键盘"/>
+                <ui:Button name="pad" text="手柄"/>
+                <ui:Button name="touch" text="触屏"/>
+            </ui:VisualElement>
+            <ui:VisualElement class="side right">
+                <ui:Button name="stop" text="全部释放" />
+            </ui:VisualElement>
+        </ui:VisualElement>
+        <ui:VisualElement name="canvas">
+            <ui:VisualElement name="board" class="stage">
+                <ui:VisualElement name="caps" class="stage" picking-mode="Ignore" />
+                <ui:VisualElement name="marquee" picking-mode="Ignore"/>
+            </ui:VisualElement>
+            <ui:Instance template="Pad" name="padStage" class="stage"/>
+            <ui:VisualElement name="gesture" class="stage">
+                <ui:VisualElement name="preview">
+                    <ui:VisualElement class="preview-title">
+                        <ui:Label text="触屏预览" class="section-title"/>
+                        <ui:Label name="resolution"/>
+                        <ui:Label name="modeHint"/>
+                    </ui:VisualElement>
+                    <ui:VisualElement name="phoneStage">
+                        <ui:VisualElement name="phoneFrame">
+                            <ui:VisualElement class="rocker"/>
+                            <ui:VisualElement class="rocker power"/>
+                            <ui:VisualElement name="screen"/>
+                        </ui:VisualElement>
+                    </ui:VisualElement>
+                    <ui:TextField name="data" multiline="true"/>
+                    <ui:VisualElement class="transport">
+                        <ui:Button name="play" text="▶" tooltip="预览片段，播放模式下同时输入游戏"/>
+                        <ui:Button name="halt" text="■" tooltip="停止回放"/>
+                        <ui:Label name="clock" text="0.000 / 0.000"/>
+                        <ui:Slider name="seek" low-value="0" high-value="1"/>
+                    </ui:VisualElement>
+                    <ui:VisualElement name="timeline">
+                        <ui:VisualElement name="ruler">
+                            <ui:Label text="时间 / 秒"/>
+                            <ui:VisualElement name="ticks">
+                                <ui:Label/><ui:Label/><ui:Label/><ui:Label/><ui:Label/>
+                            </ui:VisualElement>
+                        </ui:VisualElement>
+                        <ui:ScrollView name="lanes" mode="Vertical" horizontal-scroller-visibility="Hidden"/>
+                        <ui:Label name="empty" text="在黑屏上拖动，录制第一条手指轨道"/>
+                        <ui:VisualElement name="cursor" picking-mode="Ignore"/>
+                    </ui:VisualElement>
+                </ui:VisualElement>
+                <ui:VisualElement name="inspector">
+                    <ui:VisualElement class="subtabs">
+                        <ui:Button name="trackToggle" text="轨道编辑"/>
+                        <ui:Button name="adb" text="ADB 录制"/>
+                    </ui:VisualElement>
+                    <ui:ScrollView name="inspectorScroll" mode="Vertical" horizontal-scroller-visibility="Hidden">
+                        <ui:VisualElement name="tracks">
+                            <ui:DropdownField name="finger" label="手指轨道"/>
+                            <ui:IntegerField name="offset" label="起点 (ms)" tooltip="新手指的录制起点，也是裁剪的起点"/>
+                            <ui:IntegerField name="until" label="终点 (ms)" tooltip="裁剪片段的终点"/>
+                            <ui:IntegerField name="shift" label="偏移 (ms)" tooltip="移动和复制时使用，负数提前"/>
+                            <ui:VisualElement class="actions">
+                                <ui:Button name="move" text="移动"/>
+                                <ui:Button name="clone" text="复制"/>
+                                <ui:Button name="delete" text="删除"/>
+                            </ui:VisualElement>
+                            <ui:VisualElement class="actions">
+                                <ui:Button name="trim" text="裁剪片段"/>
+                                <ui:Button name="linear" text="线性补点"/>
+                                <ui:Button name="undoTrack" text="撤销"/>
+                            </ui:VisualElement>
+                            <ui:Label text="播放设置" class="section-title"/>
+                            <ui:VisualElement class="play-options">
+                                <ui:FloatField name="speed" label="播放倍速"/>
+                                <ui:Toggle name="loop" label="循环"/>
+                            </ui:VisualElement>
+                            <ui:VisualElement class="actions files">
+                                <ui:Button name="clear" text="新建"/>
+                                <ui:Button name="import" text="导入"/>
+                                <ui:Button name="export" text="导出"/>
+                                <ui:Button name="json" text="JSON"/>
+                            </ui:VisualElement>
+                        </ui:VisualElement>
+                        <ui:VisualElement name="device">
+                            <ui:TextField name="exe" label="ADB 路径"/>
+                            <ui:TextField name="serial" label="序列号"/>
+                            <ui:VisualElement class="actions">
+                                <ui:Button name="list" text="设备列表"/>
+                                <ui:Button name="probe" text="探测"/>
+                            </ui:VisualElement>
+                            <ui:Label name="info"/>
+                            <ui:IntegerField name="rotation" label="方向 0–3"/>
+                            <ui:RectField name="area" label="内容区"/>
+                            <ui:VisualElement class="actions">
+                                <ui:Button name="match" text="匹配画幅"/>
+                                <ui:Button name="restore" text="恢复尺寸"/>
+                            </ui:VisualElement>
+                            <ui:Toggle name="live" label="边录边试"/>
+                            <ui:VisualElement class="actions">
+                                <ui:Button name="record" text="开始录制"/>
+                                <ui:Button name="end" text="停止录制"/>
+                            </ui:VisualElement>
+                        </ui:VisualElement>
+                    </ui:ScrollView>
+                </ui:VisualElement>
+            </ui:VisualElement>
+        </ui:VisualElement>
+        <ui:VisualElement name="keys" class="tools">
+            <ui:VisualElement name="properties" class="drawer">
+                <ui:VisualElement class="row ">
+                    <ui:DropdownField name="library" label="按键库" />
+                    <ui:Button name="add" text="添加" />
+                    <ui:Button name="remove" text="删除" />
+                    <ui:Button name="copy" text="复制" />
+                    <ui:Button name="alignX" text="左对齐" />
+                    <ui:Button name="alignY" text="顶对齐" />
+                    <ui:Button name="undo" text="撤销" />
+                    <ui:Button name="redo" text="重做" />
+                    <ui:Button name="reset" text="恢复98" />
+                </ui:VisualElement>
+                <ui:VisualElement class="row ">
+                    <ui:TextField name="label" label="文字" />
+                    <ui:TextField name="binding" label="键位" />
+                    <ui:DropdownField name="mode" label="类型" />
+                    <ui:FloatField name="w" label="宽" />
+                    <ui:FloatField name="h" label="高" />
+                    <ui:IntegerField name="press" label="按下ms" />
+                    <ui:IntegerField name="gap" label="间隔ms" />
+                    <ui:Button name="apply" text="应用" />
+                </ui:VisualElement>
+            </ui:VisualElement>
+            <ui:VisualElement class="row center">
+                <ui:Toggle name="edit" label="编辑布局" />
+                <ui:Button name="fit" text="适配" />
+                <ui:Button name="save" text="保存布局" />
+                <ui:Button name="load" text="载入布局" />
+            </ui:VisualElement>
+        </ui:VisualElement>
+        <ui:VisualElement name="gamepad" class="tools">
+            <ui:VisualElement class="row center">
+                <ui:Toggle name="lock" label="锁定轴与按键" />
+                <ui:Slider name="dead" label="死区" low-value="0" high-value="0.6" value="0.12"/>
+                <ui:Label name="LeftStick" text="L3" class="pad-key press"/>
+                <ui:Slider name="lt" label="LT" low-value="0" high-value="1"/>
+                <ui:Slider name="rt" label="RT" low-value="0" high-value="1"/>
+                <ui:Label name="RightStick" text="R3" class="pad-key press"/>
+            </ui:VisualElement>
+        </ui:VisualElement>
+        <ui:VisualElement class="footer">
+            <ui:Label name="note" />
+            <ui:Label name="status"  />
+        </ui:VisualElement>
+    </ui:VisualElement>
+</ui:UXML>

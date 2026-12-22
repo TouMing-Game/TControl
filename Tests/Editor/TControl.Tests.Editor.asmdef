@@ -1,0 +1,10 @@
+{
+    "name": "TControl.Tests.Editor",
+    "references": ["TControl.Editor", "Unity.InputSystem"],
+    "includePlatforms": ["Editor"],
+    "overrideReferences": true,
+    "precompiledReferences": ["Newtonsoft.Json.dll", "nunit.framework.dll"],
+    "autoReferenced": false,
+    "defineConstraints": ["UNITY_INCLUDE_TESTS"],
+    "optionalUnityReferences": ["TestAssemblies"]
+}

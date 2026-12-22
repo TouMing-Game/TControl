@@ -1,0 +1,23 @@
+# TControl
+
+Unity 编辑器中的虚拟键盘、手柄和多指触控工具。可以编辑按键布局、录制和回放触控片段。
+
+![TControl Unity 编辑器窗口](Documentation~/TControl.png)
+
+## 安装
+
+需要 Unity 6.3 或更高版本，以及已加入 PATH 的 Git。打开 `Window → Package Management → Package Manager`，从 `+` 菜单选择 **Install package from git URL**。 输入以下地址。
+
+```text
+https://github.com/TouMing-Game/TControl.git#v0.1.0
+```
+
+如果项目已有同一插件的 Assets 副本，迁移前请先备份，再移除旧副本，避免重复的程序集和资源 GUID。
+
+## 使用
+
+在 Player Settings 中将 Active Input Handling 设为 **Input System Package (New)** 或 **Both**。
+
+通过 `Window → TControl` 打开窗口。键盘和手柄可以在编辑模式预览，进入播放模式后可向游戏发送输入。触屏页可在窗口内编辑多指轨迹，支持导入和导出 JSON 片段。
+
+Android 真机录制需要 ADB 和允许访问的触控设备。通过 [TQA](https://github.com/TouMing-Game/TQA) 可从 HTTP 或 MCP 调用 TControl。

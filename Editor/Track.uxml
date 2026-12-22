@@ -1,0 +1,7 @@
+<ui:UXML xmlns:ui="UnityEngine.UIElements">
+    <ui:VisualElement class="lane">
+        <ui:Label name="trackName"/>
+        <ui:VisualElement name="span"/>
+    </ui:VisualElement>
+    <ui:Label name="pin" picking-mode="Ignore"/>
+</ui:UXML>

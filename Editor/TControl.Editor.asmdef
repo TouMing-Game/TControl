@@ -1,0 +1,6 @@
+{
+    "name": "TControl.Editor",
+    "rootNamespace": "TControl",
+    "references": ["Unity.InputSystem"],
+    "includePlatforms": ["Editor"]
+}

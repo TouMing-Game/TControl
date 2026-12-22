@@ -1,0 +1,30 @@
+<ui:UXML xmlns:ui="UnityEngine.UIElements">
+    <ui:VisualElement name="controller">
+        <ui:Label name="LT" text="LT" class="pad-key trigger" style="left: 19.0625%; top: 1.026%; width: 12.5%; height: 8.45%;"/>
+        <ui:Label name="RT" text="RT" class="pad-key trigger" style="left: 68.4375%; top: 1.026%; width: 12.5%; height: 8.45%;"/>
+        <ui:Label name="LeftShoulder" text="LB" class="pad-key bumper" style="left: 15.625%; top: 7.10%; width: 19.375%; height: 9.85%;"/>
+        <ui:Label name="RightShoulder" text="RB" class="pad-key bumper" style="left: 65%; top: 7.10%; width: 19.375%; height: 9.85%;"/>
+        <ui:VisualElement name="shell" picking-mode="Ignore"/>
+        <ui:Label name="emblem" text="T" style="left: 45.9375%; top: 18.718%; width: 8.125%; height: 13.333%;" picking-mode="Ignore"/>
+        <ui:Label name="DpadLeft" text="" class="pad-key direction" style="left: 15.3125%; top: 35.641%; width: 5.46875%; height: 8.974%;"/>
+        <ui:Label name="DpadRight" text="" class="pad-key direction" style="left: 25.3125%; top: 35.641%; width: 5.46875%; height: 8.974%;"/>
+        <ui:Label name="DpadUp" text="" class="pad-key direction" style="left: 20.3125%; top: 27.692%; width: 5.46875%; height: 8.974%;"/>
+        <ui:Label name="DpadDown" text="" class="pad-key direction" style="left: 20.3125%; top: 43.846%; width: 5.46875%; height: 8.974%;"/>
+        <ui:Label name="North" text="Y" class="pad-key face" style="left: 73.59375%; top: 21.538%; width: 7.03125%; height: 11.538%;"/>
+        <ui:Label name="West" text="X" class="pad-key face" style="left: 67.1875%; top: 32.308%; width: 7.03125%; height: 11.538%;"/>
+        <ui:Label name="South" text="A" class="pad-key face" style="left: 73.59375%; top: 43.077%; width: 7.03125%; height: 11.538%;"/>
+        <ui:Label name="East" text="B" class="pad-key face" style="left: 80%; top: 32.308%; width: 7.03125%; height: 11.538%;"/>
+        <ui:Label name="Select" tooltip="Select" class="pad-key option" style="left: 37.5%; top: 34.872%; width: 8.75%; height: 7.692%;">
+            <ui:VisualElement class="select-icon" picking-mode="Ignore"/>
+        </ui:Label>
+        <ui:Label name="Start" tooltip="Start" class="pad-key option" style="left: 53.75%; top: 34.872%; width: 8.75%; height: 7.692%;">
+            <ui:VisualElement class="start-icon" picking-mode="Ignore"/>
+        </ui:Label>
+        <ui:VisualElement name="stick0" class="socket" style="left: 28.125%; top: 49.744%; width: 15.9375%; height: 26.154%;">
+            <ui:VisualElement name="thumb" class="thumb" picking-mode="Ignore"><ui:VisualElement class="hub" picking-mode="Ignore"/></ui:VisualElement>
+        </ui:VisualElement>
+        <ui:VisualElement name="stick1" class="socket" style="left: 55.9375%; top: 49.744%; width: 15.9375%; height: 26.154%;">
+            <ui:VisualElement name="thumb" class="thumb" picking-mode="Ignore"><ui:VisualElement class="hub" picking-mode="Ignore"/></ui:VisualElement>
+        </ui:VisualElement>
+    </ui:VisualElement>
+</ui:UXML>

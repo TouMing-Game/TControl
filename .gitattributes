@@ -1,0 +1,1 @@
+Documentation~/*.png -filter -diff -merge -text

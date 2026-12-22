@@ -1,0 +1,350 @@
+using System;
+using System.Collections;
+using System.IO;
+using System.Linq;
+using Newtonsoft.Json.Linq;
+using NUnit.Framework;
+using UnityEditor;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.TestTools;
+using UnityEngine.UIElements;
+
+namespace TControl.Tests
+{
+    public sealed class ControlTests
+    {
+        // 临时面板销毁时应恢复仍在使用的工作区，不能误报全部窗口已关闭。
+        [Test]
+        public void TemporaryWindowRestoresPreviousWorkspace()
+        {
+            var original = TControlWindow.Current;
+            var first = ScriptableObject.CreateInstance<TControlWindow>();
+            var second = ScriptableObject.CreateInstance<TControlWindow>();
+            try
+            {
+                first.CreateGUI();
+                second.CreateGUI();
+                Assert.AreSame(second, TControlWindow.Current);
+                UnityEngine.Object.DestroyImmediate(second);
+                Assert.AreSame(first, TControlWindow.Current);
+            }
+            finally
+            {
+                if (second != null)
+                    UnityEngine.Object.DestroyImmediate(second);
+                UnityEngine.Object.DestroyImmediate(first);
+            }
+            Assert.AreSame(original, TControlWindow.Current);
+        }
+
+        // 检查预设键位唯一且不重叠。
+        [Test]
+        public void CompactLayout()
+        {
+            var layout = AssetDatabase.LoadAssetAtPath<TextAsset>(TControlWindow.Root + "Compact98.json");
+            var caps = Files.Layout(layout.text);
+            Assert.AreEqual(98, caps.Count);
+            Assert.AreEqual(98, caps.Select(c => c.Keys).Distinct().Count());
+            foreach (var cap in caps)
+            {
+                var rect = new Rect(cap.X, cap.Y, cap.W - .01f, cap.H - .01f);
+                foreach (var other in caps)
+                    if (other != cap)
+                        Assert.IsFalse(rect.Overlaps(new Rect(other.X, other.Y, other.W - .01f, other.H - .01f)),
+                            cap.Keys + " / " + other.Keys);
+            }
+        }
+
+        // 核对编辑器模板和窗口关键控件。
+        [Test]
+        public void TemplateLoads()
+        {
+            var tree = AssetDatabase.LoadAssetAtPath<VisualTreeAsset>(TControlWindow.Root + "TControl.uxml").CloneTree();
+            Assert.NotNull(tree.Q<RectField>("area"));
+            Assert.NotNull(tree.Q<VisualElement>("canvas"));
+            Assert.NotNull(tree.Q<VisualElement>("controller"));
+            Assert.NotNull(tree.Q<VisualElement>("screen"));
+            Assert.AreEqual(3, tree.Q<VisualElement>(className: "tabs").childCount);
+            Assert.AreEqual(0, tree.Query<IMGUIContainer>().ToList().Count);
+            var cap = AssetDatabase.LoadAssetAtPath<VisualTreeAsset>(TControlWindow.Root + "Keycap.uxml");
+            Assert.NotNull(cap.CloneTree().Q<Label>("legend"));
+            Assert.NotNull(tree.Q<Button>("stop"));
+        }
+
+        // 模拟协议 B 同步、单轴变化、异步抬指和槽位复用。
+        [Test]
+        public void PhoneTrace()
+        {
+            var reader = new TouchReader { Range = new[] { 10, 110, 20, 220 } };
+            // 构造带时间戳的 getevent 行。
+            Batch Feed(string value) => reader.Feed("[ 3.100000] " + value);
+            Feed("0003 0039 00000000");
+            Feed("0003 0035 0000003c");
+            Feed("0003 0036 00000078");
+            Feed("0003 002f 00000001");
+            Feed("0003 0039 00000001");
+            var start = Feed("0000 0000 00000000");
+            Assert.AreEqual(2, start.Touches.Length);
+            Feed("0003 0039 ffffffff");
+            Assert.AreEqual(2, Feed("0000 0000 00000000").Touches.Single().Id);
+            Feed("0003 002f 00000000");
+            Feed("0003 0035 0000000a");
+            var move = reader.Feed("[ 3.200000] 0000 0000 00000000");
+            Assert.AreEqual(100000, move.TUs);
+            Assert.AreEqual(.5f, move.Touches.Single().Y);
+            Feed("0003 002f 00000001");
+            Feed("0003 0039 00000002");
+            Assert.AreEqual(3, Feed("0000 0000 00000000").Touches.Single().Id);
+            Assert.Throws<IOException>(() => Feed("0000 0003 00000000"));
+        }
+
+        // 对四种方向校验相同原始角点。
+        [TestCase(0, 0, 0)]
+        [TestCase(1, 0, 1)]
+        [TestCase(2, 1, 1)]
+        [TestCase(3, 1, 0)]
+        public void Rotation(int direction, int x, int y)
+        {
+            var reader = new TouchReader { Range = new[] { 0, 100, 0, 100 }, Rotation = direction };
+            reader.Feed("[1.0] 0003 0039 00000001");
+            var contact = reader.Feed("[1.0] 0000 0000 00000000").Touches.Single();
+            Assert.AreEqual(x, contact.X);
+            Assert.AreEqual(y, contact.Y);
+        }
+
+        // 拒绝无效触点和不完整片段。
+        [Test]
+        public void ValidateBeforeSending()
+        {
+            var clip = new Clip();
+            var touch = new Contact { Id = 1, Phase = "moved" };
+            clip.Batches.Add(new Batch { Touches = new[] { touch } });
+            Assert.Throws<InvalidDataException>(() => clip.Check());
+            touch.Phase = "began";
+            Assert.Throws<InvalidDataException>(() => clip.Check());
+            clip.Check(1, false);
+            touch.X = float.NaN;
+            Assert.Throws<InvalidDataException>(() => clip.Check(1, false));
+        }
+
+        // 验证部分裁剪可独立回放且不修改原数据。
+        [Test]
+        public void TrimInterpolatedTrack()
+        {
+            var clip = new Clip();
+            clip.Batches.Add(new Batch { Touches = new[] { new Contact { Id = 1, Phase = "began" } } });
+            clip.Batches.Add(new Batch
+            {
+                TUs = 100000, Touches = new[] { new Contact { Id = 1, X = 1, Phase = "ended" } }
+            });
+            var trimmed = clip.Interpolate(1).Trim(20000, 80000);
+            Assert.AreEqual(2, clip.Batches.Count);
+            Assert.AreEqual(60000, trimmed.Batches.Last().TUs);
+            Assert.AreEqual("began", trimmed.Batches.First().Touches.Single().Phase);
+            Assert.AreEqual("ended", trimmed.Batches.Last().Touches.Single().Phase);
+            Assert.AreEqual(.5f, trimmed.Batches[2].Touches.Single().X, .001f);
+        }
+
+        // 从编辑器窗口发送真实鼠标事件，包括捕获后的拖动与释放。
+        private static void Pointer(TControlWindow window, string name, EventType type, float dx = 0, float dy = 0)
+        {
+            var bounds = window.rootVisualElement.Q(name).worldBound;
+            Assert.Greater(bounds.width, 0, name);
+            window.SendEvent(new Event
+            {
+                type = type, button = 0, clickCount = 1,
+                mousePosition = bounds.center + new Vector2(dx, dy) * bounds.width
+            });
+        }
+
+        // 编辑模式下的面板预览应立即反馈，且不注册游戏设备。
+        [UnityTest]
+        public IEnumerator EditModePadFeedback()
+        {
+            yield return CheckPad(false);
+        }
+
+        // 检查面板图形、真实按压和游戏输入三者保持一致。
+        private static IEnumerator CheckPad(bool playing)
+        {
+            var window = ScriptableObject.CreateInstance<TControlWindow>();
+            var original = Gamepad.current;
+            bool sawPress = false;
+            bool sawRelease = false;
+            bool sawMove = false;
+            bool centered = false;
+            // 在游戏缓冲区中采样，避免读到编辑器自己的空输入。
+            void ObservePad()
+            {
+                var pad = Gamepad.current;
+                if (pad == null || pad == original)
+                    return;
+                if (UnityEngine.InputSystem.LowLevel.InputState.currentUpdateType ==
+                    UnityEngine.InputSystem.LowLevel.InputUpdateType.Editor)
+                    return;
+                sawPress |= pad.buttonSouth.isPressed;
+                sawRelease |= sawPress && !pad.buttonSouth.isPressed;
+                var axis = pad.leftStick.ReadValue();
+                sawMove |= axis.x > .5f && axis.y > .2f;
+                centered |= sawMove && axis.sqrMagnitude < .001f;
+            }
+            InputSystem.onAfterUpdate += ObservePad;
+            try
+            {
+                window.position = new Rect(160, 160, 1000, 520);
+                window.ShowPopup();
+                window.Focus();
+                var root = window.rootVisualElement;
+                for (int i = 0; i < 60 && !(root.Q("pad")?.worldBound.width > 0); i++)
+                    yield return null;
+                Pointer(window, "pad", EventType.MouseDown);
+                Pointer(window, "pad", EventType.MouseUp);
+                for (int i = 0; i < 60 && !(root.Q("South").worldBound.width > 0); i++)
+                    yield return null;
+                Pointer(window, "South", EventType.MouseDown);
+                yield return null;
+                if (playing)
+                {
+                    for (int i = 0; i < 45 && !sawPress; i++)
+                        yield return null;
+                    Assert.IsTrue(sawPress,
+                        $"输入检查 {root.Q<Label>("status").text} {root.Q<Label>("note").text} " +
+                        $"play={EditorApplication.isPlaying} pause={EditorApplication.isPaused} current={Gamepad.current}");
+                }
+                Assert.IsTrue(root.Q("South").ClassListContains("down"));
+                Pointer(window, "South", EventType.MouseUp);
+                Pointer(window, "stick0", EventType.MouseDown);
+                Pointer(window, "stick0", EventType.MouseDrag, .42f, -.23f);
+                yield return null;
+                var socket = root.Q("stick0");
+                Assert.IsTrue(socket.ClassListContains("engaged"));
+                Assert.Greater(socket.Q("thumb").style.left.value.value, 30);
+                Pointer(window, "stick0", EventType.MouseUp, .42f, -.23f);
+                Assert.IsFalse(socket.ClassListContains("engaged"));
+                Assert.AreEqual(14, socket.Q("thumb").style.left.value.value);
+                double deadline = EditorApplication.timeSinceStartup + 2;
+                while (EditorApplication.timeSinceStartup < deadline &&
+                    (root.Q("South").ClassListContains("down") || (playing && !centered)))
+                    yield return null;
+                Assert.IsFalse(root.Q("South").ClassListContains("down"));
+                if (playing)
+                {
+                    Assert.IsTrue(sawPress, "未读到 A 键按下");
+                    Assert.IsTrue(sawRelease, "未读到 A 键释放");
+                    Assert.IsTrue(sawMove, "未读到摇杆向右上移动");
+                    Assert.IsTrue(centered, "摇杆未回中");
+                }
+                else
+                {
+                    Assert.AreSame(original, Gamepad.current);
+                }
+            }
+            finally
+            {
+                InputSystem.onAfterUpdate -= ObservePad;
+                window.Close();
+            }
+        }
+
+        // 在真实游戏输入更新中核对多类设备并确保清理。
+        [UnityTest]
+        public IEnumerator DeviceRoundTrip()
+        {
+            yield return new EnterPlayMode();
+            yield return CheckPad(true);
+            yield return CheckPlayer();
+            yield return new ExitPlayMode();
+        }
+
+        // 在域重载完成后再创建捕获状态的测试协程。
+        private static IEnumerator CheckPlayer()
+        {
+            var driver = new Driver();
+            var route = InputSystem.settings.editorInputBehaviorInPlayMode;
+            bool space = false;
+            bool south = false;
+            float trigger = 0;
+            int contacts = -1;
+            int updates = 0;
+            // EditMode 协程在编辑器缓冲区恢复后继续，直接在玩家更新结束时采样。
+            void Observe()
+            {
+                if (UnityEngine.InputSystem.LowLevel.InputState.currentUpdateType ==
+                    UnityEngine.InputSystem.LowLevel.InputUpdateType.Editor)
+                    return;
+                if (driver.Index == 0)
+                    return;
+                space = Keyboard.current.spaceKey.isPressed;
+                south = Gamepad.current.buttonSouth.isPressed;
+                trigger = Gamepad.current.rightTrigger.ReadValue();
+                contacts = Touchscreen.current.touches.Count(t => t.press.isPressed);
+                updates++;
+            }
+            InputSystem.onAfterUpdate += Observe;
+            try
+            {
+                driver.Send(new Batch
+                {
+                    Keys = new[] { "Space" }, Buttons = new[] { "South" },
+                    Axes = new[] { .8f, 0, 0, 0, 0, .5f },
+                    Touches = new[]
+                    {
+                        new Contact { Id = 1, X = .2f, Y = .7f, Phase = "began" },
+                        new Contact { Id = 2, X = .8f, Y = .2f, Phase = "began" }
+                    }
+                });
+                for (int i = 0; i < 60 && updates < 2; i++)
+                    yield return null;
+                Assert.AreEqual(1, driver.Index, driver.Result);
+                Assert.GreaterOrEqual(updates, 2);
+                Assert.IsTrue(space, Files.Json(driver.Receipts));
+                Assert.IsTrue(south);
+                Assert.AreEqual(.5f, trigger, .01f);
+                Assert.AreEqual(2, contacts);
+                driver.Send(new Batch
+                {
+                    Touches = new[] { new Contact { Id = 2, Phase = "ended", X = .8f, Y = .2f } }
+                });
+                for (int i = 0; i < 60 && driver.Index < 2; i++)
+                    yield return null;
+                Assert.AreEqual(1, contacts);
+                var clip = new Clip();
+                clip.Batches.Add(new Batch
+                {
+                    Touches = new[]
+                    {
+                        new Contact { Id = 1, X = .2f, Y = .7f, Phase = "began" },
+                        new Contact { Id = 2, X = .8f, Y = .2f, Phase = "began" }
+                    }
+                });
+                clip.Batches.Add(new Batch
+                {
+                    TUs = 100000,
+                    Touches = new[] { new Contact { Id = 2, X = .5f, Y = .2f, Phase = "ended" } }
+                });
+                clip.Batches.Add(new Batch
+                {
+                    TUs = 150000,
+                    Touches = new[] { new Contact { Id = 1, X = .2f, Y = .7f, Phase = "ended" } }
+                });
+                InputSystem.onAfterUpdate -= Observe;
+                driver.Play(clip, 1, false);
+                for (int i = 0; i < 240 && driver.Active; i++)
+                    yield return null;
+                Assert.AreEqual("Completed", driver.Result);
+                Assert.IsFalse(driver.Active);
+                Assert.AreEqual(route, InputSystem.settings.editorInputBehaviorInPlayMode);
+                var reports = JArray.Parse(Files.Json(driver.Receipts));
+                CollectionAssert.AreEqual(new[] { 2, 1, 0 }, reports.Select(r => r["contacts"].Count()));
+                Assert.IsTrue(reports.All(r => (bool)r["matched"]));
+            }
+            finally
+            {
+                InputSystem.onAfterUpdate -= Observe;
+                driver.Stop();
+            }
+            Assert.AreEqual(route, InputSystem.settings.editorInputBehaviorInPlayMode);
+        }
+    }
+}
