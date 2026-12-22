@@ -1,6 +1,6 @@
 {
     "name": "com.touming-game.tcontrol",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "displayName": "TControl",
     "description": "Keyboard, gamepad and touch input tools for the Unity Editor.",
     "unity": "6000.3",

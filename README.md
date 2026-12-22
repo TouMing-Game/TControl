@@ -21,3 +21,5 @@ https://github.com/TouMing-Game/TControl.git#v0.1.0
 通过 `Window → TControl` 打开窗口。键盘和手柄可以在编辑模式预览，进入播放模式后可向游戏发送输入。触屏页可在窗口内编辑多指轨迹，支持导入和导出 JSON 片段。
 
 Android 真机录制需要 ADB 和允许访问的触控设备。通过 [TQA](https://github.com/TouMing-Game/TQA) 可从 HTTP 或 MCP 调用 TControl。
+
+本仓库 0.2.0 开发版为 TQA 任务提供首批输入边界和累计回读。TQA 0.2.0 与 TControl 0.2.0 配套，以上 Git 标签安装命令对应已发布的 0.1.0。

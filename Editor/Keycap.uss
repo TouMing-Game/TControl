@@ -1,0 +1,17 @@
+.keycap {
+    position: absolute;
+    background-color: #34455b;
+    color: #f3f7ff;
+    border-width: 1px;
+    border-color: #8198b1;
+    border-radius: 7px;
+    margin: 0;
+    padding: 0;
+    -unity-text-align: middle-center;
+    -unity-font-style: bold;
+    overflow: hidden;
+}
+.keycap.modifier { background-color: #293a50; }
+.keycap.accent { background-color: #81efbe; color: #102d2b; border-color: #a5ffda; }
+.keycap.down { background-color: #ffca6f; color: #191c25; border-color: #ffe9bd; }
+.keycap.selected { background-color: #1f4d44; color: #edfff9; border-width: 2px; border-color: #85eac3; }

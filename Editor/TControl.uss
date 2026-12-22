@@ -11,6 +11,7 @@
 .header {
     background-color: #273344;
     height: 56px;
+    flex-shrink: 0;
     padding: 0 18px;
     border-bottom-width: 1px;
     border-bottom-color: #364458;
@@ -41,7 +42,7 @@
 .row { flex-wrap: wrap; margin: 2px 8px; }
 .center { justify-content: center; }
 .tools { padding: 3px 6px 9px; }
-.footer { padding: 0 16px; height: 32px; background-color: #162131; }
+.footer { padding: 0 16px; height: 26px; flex-shrink: 0; background-color: #162131; }
 #note, .grow { flex-grow: 1; }
 #note { flex-shrink: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #note, #status, #clock { color: #a9bdd4; font-size: 12px; }
@@ -55,28 +56,11 @@
 #lt, #rt, #dead { width: 145px; }
 #clock { min-width: 80px; -unity-text-align: middle-center; }
 .panel .unity-base-slider__dragger { background-color: #78efbc; border-color: #78efbc; }
-#canvas { flex-grow: 1; min-height: 85px; overflow: hidden; }
+#canvas { flex-grow: 1; flex-basis: 0; min-height: 85px; overflow: hidden; }
 .stage { position: absolute; left: 0; top: 0; right: 0; bottom: 0; }
 #data { flex-grow: 1; }
 #data .unity-text-field__input { white-space: normal; }
-.keycap {
-    position: absolute;
-    background-color: #34455b;
-    color: #f3f7ff;
-    border-width: 1px;
-    border-color: #8198b1;
-    border-radius: 7px;
-    margin: 0;
-    padding: 0;
-    -unity-text-align: middle-center;
-    -unity-font-style: bold;
-    overflow: hidden;
-}
-.keycap.modifier { background-color: #293a50; }
-.keycap.accent { background-color: #81efbe; color: #102d2b; border-color: #a5ffda; }
-.keycap:hover { background-color: #506987; color: white; border-color: #dae7ff; }
-.keycap.down, .panel .pad-key.down { background-color: #ffca6f; color: #191c25; border-color: #ffe9bd; }
-.keycap.selected { border-width: 2px; border-color: #ffe295; }
+.panel .pad-key.down { background-color: #ffca6f; color: #191c25; border-color: #ffe9bd; }
 #marquee { position: absolute; background-color: rgba(128,240,191,0.18); border-width: 1px; border-color: #80f0bf; }
 #controller, #shell, .socket, .thumb, #emblem, #controller .pad-key { position: absolute; }
 #shell {
@@ -203,3 +187,47 @@
 #inspector #loop .unity-base-field__label { width: auto; }
 #inspector #loop { margin-left: 14px; }
 #inspector #info { max-height: none; }
+
+
+.keyboard-page { padding: 0 10px 8px; }
+.keyboard-toolbar, .keyboard-modes, .keyboard-actions, .keyboard-workspace, .keyboard-card-header,
+.keyboard-fields, .keyboard-files { flex-direction: row; }
+.keyboard-toolbar, .keyboard-card-header, .keyboard-fields, .keyboard-files { align-items: center; }
+.keyboard-toolbar { height: 51px; flex-shrink: 0; justify-content: space-between; }
+.keyboard-modes { border-width: 1px; border-color: #59728c; border-radius: 6px; }
+.keyboard-modes Button { min-width: 88px; }
+.keyboard-workspace { flex-grow: 1; min-height: 0; }
+.keyboard-surface, .keyboard-inspector {
+    border-width: 1px;
+    border-color: #516a83;
+    border-radius: 7px;
+    background-color: #111c2b;
+    overflow: hidden;
+}
+.keyboard-surface { flex-grow: 1; flex-basis: 0; min-width: 0; }
+.keyboard-inspector { width: 29%; min-width: 248px; max-width: 350px; margin-left: 9px; }
+.keyboard-card-header { height: 40px; flex-shrink: 0; background-color: #1a283a; padding: 0 8px; }
+.keyboard-heading { -unity-font-style: bold; font-size: 16px; }
+.keyboard-badge { color: #8aebc5; background-color: #173731; border-radius: 4px; padding: 3px 7px; margin-left: 7px; }
+#zoom-level { min-width: 43px; -unity-text-align: middle-center; }
+#zoom-out, #zoom-in { padding: 0 7px; }
+#board { flex-grow: 1; min-height: 0; overflow: hidden; background-color: #0d1623; }
+.keyboard-form { flex-grow: 1; min-height: 0; margin: 0 4px 0 7px; }
+.keyboard-section { margin: 8px 2px 4px; padding-left: 6px; border-left-width: 3px; border-left-color: #7ef0bc; -unity-font-style: bold; }
+.keyboard-form .unity-base-field { flex-grow: 1; min-width: 0; margin: 3px; }
+.keyboard-form .unity-base-field__label { min-width: 0; width: 59px; padding-right: 3px; }
+.keyboard-fields .unity-base-field { flex-basis: 0; }
+.keyboard-fields Button { flex-grow: 1; flex-basis: 0; padding: 0 6px; }
+#add { flex-grow: 0; flex-basis: auto; }
+.keyboard-form .unity-base-text-field__input, .keyboard-form .unity-base-popup-field__input {
+    background-color: #172437;
+    color: #e8f0fa;
+    border-color: #556e88;
+}
+.keyboard-muted { color: #a9bdd4; font-size: 12px; }
+#selection-hint { white-space: normal; margin: 4px 3px; }
+.panel .keyboard-primary { background-color: #7ef0bc; color: #0b2825; border-color: #7ef0bc; -unity-font-style: bold; }
+.panel .keyboard-primary:hover { background-color: #a7ffda; color: #0b2825; }
+.keyboard-page Button:disabled { opacity: 0.45; }
+.keyboard-files { height: 37px; margin-top: 4px; flex-shrink: 0; }
+.keyboard-files .keyboard-muted { flex-grow: 1; flex-shrink: 1; white-space: normal; -unity-text-align: middle-right; }

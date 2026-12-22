@@ -14,7 +14,17 @@ namespace TControl
         private float _zoom = 1;
         // 画布平移。
         private Vector2 _pan;
-        // 抓取偏移。
+        // 正在捕获的键盘指针及启动手势的鼠标键。
+        private int _keyPointer = -1;
+        // 捕获开始时的鼠标键，防止其他键的抬起误结束手势。
+        private int _keyButton;
+        // 尚未提交的布局拖移，单位为键宽。
+        private Vector2 _dragDelta;
+        // 是否已越过拖动阈值。
+        private bool _movingKeys;
+        // 框选开始时原有的加选集合。
+        private readonly HashSet<Cap> _boxBaseline = new();
+        // 抓取起点。
         private Vector2 _anchor;
         // 拖动或按住的键帽。
         private Cap _drag;
@@ -114,13 +124,7 @@ namespace TControl
             _timeline = Field<VisualElement>("timeline");
             _keyTemplate = AssetDatabase.LoadAssetAtPath<VisualTreeAsset>(Root + "Keycap.uxml");
             Field<VisualElement>("canvas").RegisterCallback<GeometryChangedEvent>(_ => ResizeViews());
-            _board.RegisterCallback<WheelEvent>(e =>
-            {
-                _zoom = Mathf.Clamp(_zoom - e.delta.y * .04f, .4f, 4);
-                ResizeViews();
-                e.StopPropagation();
-            });
-            Capture(_board, BeginKey, MoveKey, EndKey);
+            SetupKeyboardGestures();
             RebuildKeys();
             _padKeys = rootVisualElement.Query<Label>(className: "pad-key").ToList();
             foreach (var key in _padKeys)
@@ -169,7 +173,7 @@ namespace TControl
                 var label = (Label)root.ElementAt(root.childCount - 1);
                 label.text = cap.Label;
                 label.tooltip = cap.Keys + " · " + cap.Mode;
-                label.userData = cap;
+                label.userData = cap.Keys.Split('+');
                 label.EnableInClassList("modifier", cap.W > 1 || cap.Y == 0);
                 label.EnableInClassList("accent", cap.Keys is "W" or "A" or "S" or "D" or "Enter" or "RightCtrl");
                 _legends.Add(cap, label);
@@ -192,10 +196,7 @@ namespace TControl
             var size = Field<VisualElement>("canvas").contentRect.size;
             if (!(size.x > 0 && size.y > 0))
                 return;
-            float rows = Field<Toggle>("edit").value ? 7.5f : 6.2f;
-            _unit = Mathf.Min((size.x - 48) / 19.25f, (size.y - 24) / rows) * _zoom;
-            _origin = (size - new Vector2(19.25f, rows) * _unit) / 2 + _pan;
-            PositionKeys();
+            ResizeKeyboard();
             float scale = Mathf.Min((size.x - 30) / 640, (size.y - 18) / 390);
             var pad = new Vector2(640, 390) * scale;
             Place(Field<VisualElement>("controller"), new Rect((size - pad) / 2, pad));
@@ -224,7 +225,10 @@ namespace TControl
             foreach (var pair in _legends)
             {
                 var cap = pair.Key;
-                var pos = _origin + new Vector2(cap.X, cap.Y) * _unit;
+                var position = new Vector2(cap.X, cap.Y);
+                if (_movingKeys && _selection.Contains(cap))
+                    position += _dragDelta;
+                var pos = _origin + position * _unit;
                 var size = new Vector2(cap.W, cap.H) * _unit;
                 float gap = Mathf.Clamp(_unit * .065f, 1, 5);
                 Place(pair.Value, new Rect(pos + Vector2.one * gap, size - Vector2.one * (gap * 2)));
@@ -233,8 +237,101 @@ namespace TControl
             }
         }
 
-        // 选中、框选或触发键盘。
-        private void BeginKey(Vector2 point, int button)
+        // 键盘根据当前布局真实边界适配画布，包括负坐标和新增行。
+        private void ResizeKeyboard()
+        {
+            if (_board == null)
+                return;
+            Vector2 size = _board.contentRect.size;
+            if (!(size.x > 32 && size.y > 24))
+                return;
+            float left = 0;
+            float top = 0;
+            float right = 1;
+            float bottom = 1;
+            if (_caps.Count > 0)
+            {
+                left = _caps.Min(cap => cap.X);
+                top = _caps.Min(cap => cap.Y);
+                right = _caps.Max(cap => cap.X + cap.W);
+                bottom = _caps.Max(cap => cap.Y + cap.H);
+            }
+            var extent = new Vector2(right - left, bottom - top);
+            _unit = Mathf.Min((size.x - 28) / extent.x, (size.y - 24) / extent.y) * _zoom;
+            _origin = (size - extent * _unit) / 2 - new Vector2(left, top) * _unit + _pan;
+            Field<Label>("zoom-level").text = $"{Mathf.RoundToInt(_zoom * 100)}%";
+            PositionKeys();
+        }
+
+        // 缩放时保持光标或画布中心下的键盘位置。
+        private void ZoomKeyboard(float zoom, Vector2 pivot)
+        {
+            if (_keyPointer >= 0)
+                return;
+            float next = Mathf.Clamp(zoom, .45f, 4);
+            float ratio = next / _zoom;
+            _pan = (pivot - _board.contentRect.center) * (1 - ratio) + _pan * ratio;
+            _zoom = next;
+            ResizeKeyboard();
+        }
+
+        // 为键盘单独处理捕获与取消，编辑手势和游戏输入共用命中坐标。
+        private void SetupKeyboardGestures()
+        {
+            _board.RegisterCallback<GeometryChangedEvent>(_ => ResizeKeyboard());
+            _board.RegisterCallback<WheelEvent>(e =>
+            {
+                ZoomKeyboard(_zoom * Mathf.Pow(1.09f, -e.delta.y), e.localMousePosition);
+                e.StopPropagation();
+            });
+            _board.RegisterCallback<PointerDownEvent>(e =>
+            {
+                // 允许左键选择或输入、中键平移。外部控制期间保留独占权。
+                if (_keyPointer >= 0 || ExternalInput || _driver.Playing || (e.button != 0 && e.button != 2))
+                    return;
+                _keyPointer = e.pointerId;
+                _keyButton = e.button;
+                _board.Focus();
+                _board.CapturePointer(e.pointerId);
+                bool extend = e.shiftKey || e.ctrlKey || e.commandKey;
+                Guard(() => BeginKey(_board.WorldToLocal(e.position), e.button, extend));
+                e.StopPropagation();
+            });
+            _board.RegisterCallback<PointerMoveEvent>(e =>
+            {
+                if (_keyPointer == e.pointerId)
+                    Guard(() => MoveKey(_board.WorldToLocal(e.position)));
+            });
+            _board.RegisterCallback<PointerUpEvent>(e =>
+            {
+                if (_keyPointer != e.pointerId)
+                    return;
+                if (_keyButton != e.button)
+                    return;
+                Guard(() => EndKey(_board.WorldToLocal(e.position)));
+                e.StopPropagation();
+            });
+            _board.RegisterCallback<PointerCaptureOutEvent>(e =>
+            {
+                if (_keyPointer == e.pointerId)
+                    Guard(CancelKeyboardInput);
+            });
+            _board.RegisterCallback<PointerCancelEvent>(e =>
+            {
+                if (_keyPointer == e.pointerId)
+                    Guard(CancelKeyboardInput);
+            });
+            _board.RegisterCallback<KeyDownEvent>(e =>
+            {
+                if (e.keyCode != KeyCode.Escape)
+                    return;
+                Guard(CancelKeyboardInput);
+                e.StopPropagation();
+            });
+        }
+
+        // 命中键帽后按模式输入或选中，Shift、Ctrl 和 Command 支持追加或移除。
+        private void BeginKey(Vector2 point, int button, bool extend)
         {
             _panning = button == 2;
             _previous = point;
@@ -246,98 +343,137 @@ namespace TControl
                 if (pair.Value.layout.Contains(point))
                     hit = pair.Key;
             }
-            if (Field<Toggle>("edit").value)
+            if (!_editing)
             {
-                SavePoint();
-                _anchor = point;
-                _marquee = hit == null;
-                SelectCap(hit, hit != null && _selection.Contains(hit));
-                _bounds = new Rect(point, Vector2.zero);
-                if (hit != null)
-                    _anchor -= new Vector2(hit.X, hit.Y) * _unit;
-            }
-            else if (hit != null)
-            {
+                _drag = hit;
+                if (hit == null)
+                    return;
                 if (hit.Mode != "Toggle" || !_held.Remove(hit))
                     _held[hit] = Now;
                 Repeat();
+                PaintKeys();
+                return;
             }
+
+            _anchor = point;
+            if (hit == null)
+            {
+                _marquee = true;
+                _boxBaseline.Clear();
+                if (extend)
+                    _boxBaseline.UnionWith(_selection);
+                SelectCap(null, extend);
+                return;
+            }
+            if (extend && _selection.Remove(hit))
+            {
+                SelectCap(_selection.FirstOrDefault(), true);
+                return;
+            }
+            SelectCap(hit, extend || _selection.Contains(hit));
             _drag = hit;
         }
 
-        // 框选按可见键帽的实际矩形计算。
+        // 在拖动期间只预览位置。框选即时更新多选和属性栏。
         private void MoveKey(Vector2 point)
         {
             if (_panning)
             {
                 _pan += point - _previous;
                 _previous = point;
-                ResizeViews();
+                ResizeKeyboard();
                 return;
             }
             if (_marquee)
             {
-                _bounds = new Rect(Vector2.Min(point, _anchor), Vector2.Max(point, _anchor) - Vector2.Min(point, _anchor));
-                Place(Field<VisualElement>("marquee"), _bounds);
+                var min = Vector2.Min(point, _anchor);
+                var bounds = new Rect(min, Vector2.Max(point, _anchor) - min);
+                Place(Field<VisualElement>("marquee"), bounds);
                 Show("marquee", true);
                 _selection.Clear();
+                _selection.UnionWith(_boxBaseline);
                 foreach (var pair in _legends)
                 {
-                    if (_bounds.Overlaps(pair.Value.layout))
+                    if (bounds.Overlaps(pair.Value.layout))
                         _selection.Add(pair.Key);
                 }
+                SelectCap(_selection.FirstOrDefault(), true);
                 return;
             }
-            if (_drag == null || !Field<Toggle>("edit").value)
+            if (!_editing || _drag == null || _unit <= 0)
                 return;
+            if (!_movingKeys && (point - _anchor).sqrMagnitude < 16)
+                return;
+            _movingKeys = true;
             var delta = (point - _anchor) / _unit;
-            float dx = Mathf.Round(delta.x * 4) / 4 - _drag.X;
-            float dy = Mathf.Round(delta.y * 4) / 4 - _drag.Y;
-            foreach (var cap in _selection)
-            {
-                cap.X += dx;
-                cap.Y += dy;
-            }
+            _dragDelta = new Vector2(Mathf.Round(delta.x * 4), Mathf.Round(delta.y * 4)) / 4;
             PositionKeys();
         }
 
-        // 释放键盘捕获，保留锁定和定时键。
+        // 松手后才提交实际拖移，单击和零位移均不产生历史。
         private void EndKey(Vector2 point)
         {
-            _panning = false;
-            if (_marquee)
-            {
-                Show("marquee", false);
-                _marquee = false;
-                SelectCap(_selection.FirstOrDefault(), true);
-            }
-            if (_drag == null)
+            if (_editing)
+                MoveKey(point);
+            var delta = _dragDelta;
+            CancelKeyboardInput();
+            if (delta == Vector2.zero)
                 return;
-            if (Field<Toggle>("edit").value)
-                Commit();
-            else if (_drag.Mode == "Hold" || _drag.Mode == "Repeat")
+            EditLayout(next =>
             {
-                _held.Remove(_drag);
-                Repeat();
-            }
-            _drag = null;
+                foreach (var cap in next)
+                {
+                    if (!IsSelected(cap))
+                        continue;
+                    cap.X += delta.x;
+                    cap.Y += delta.y;
+                }
+            });
         }
 
-        // 以选区的最左或最上边缘为基准。
-        private void Align(bool horizontal)
+        // 按手势状态回收输入和预览，捕获意外丢失时不提交布局。
+        private void CancelKeyboardInput()
         {
-            if (_selection.Count < 2)
-                return;
-            SavePoint();
-            float edge = _selection.Min(c => horizontal ? c.X : c.Y);
-            foreach (var cap in _selection)
+            var key = _editing ? null : _drag;
+            CancelKeyboardGesture();
+            if (key != null && key.Mode is "Hold" or "Repeat")
             {
-                if (horizontal)
-                    cap.X = edge;
-                else
-                    cap.Y = edge;
+                _held.Remove(key);
+                Repeat();
+                PaintKeys();
             }
-            Commit();
+        }
+
+        // 清除当前指针捕获和键帽预览。
+        private void CancelKeyboardGesture()
+        {
+            int pointer = _keyPointer;
+            _keyPointer = -1;
+            _drag = null;
+            _marquee = false;
+            _panning = false;
+            _movingKeys = false;
+            _dragDelta = Vector2.zero;
+            _boxBaseline.Clear();
+            if (_board == null)
+                return;
+            if (pointer >= 0 && _board.HasPointerCapture(pointer))
+                _board.ReleasePointer(pointer);
+            Show("marquee", false);
+            PositionKeys();
+        }
+
+        // 显示布局选择、按键预览和游戏输入，组合键要求所有成员均按下。
+        private void PaintKeys()
+        {
+            foreach (var pair in _legends)
+            {
+                var cap = pair.Key;
+                pair.Value.EnableInClassList("selected", _editing && _selection.Contains(cap));
+                bool down = !_editing && (_held.ContainsKey(cap) ||
+                    (_driver.Keys.Length > 0 && ((string[])pair.Value.userData).All(key => _driver.Keys.Contains(key))));
+                pair.Value.EnableInClassList("down", down);
+            }
         }
 
         // 汇总所有持有者，按时间控制连发。
@@ -368,7 +504,8 @@ namespace TControl
                 string snapshot = string.Join("+", keys);
                 if (snapshot == _last)
                     return;
-                _driver.Send(new Batch { Keys = keys.ToArray() });
+                if (EditorApplication.isPlaying && !EditorApplication.isPaused)
+                    _driver.Send(new Batch { Keys = keys.ToArray() });
                 _last = snapshot;
             }
             finally
@@ -566,13 +703,7 @@ namespace TControl
         {
             if (_tab == 0)
             {
-                bool edit = Field<Toggle>("edit").value;
-                foreach (var pair in _legends)
-                {
-                    var cap = pair.Key;
-                    pair.Value.EnableInClassList("selected", edit && _selection.Contains(cap));
-                    pair.Value.EnableInClassList("down", _held.ContainsKey(cap) || _driver.Keys.Contains(cap.Keys));
-                }
+                PaintKeys();
                 return;
             }
             if (_tab == 1)

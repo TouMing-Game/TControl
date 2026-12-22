@@ -1,3 +1,4 @@
 <ui:UXML xmlns:ui="UnityEngine.UIElements">
+    <ui:Style src="Keycap.uss" />
     <ui:Label name="legend" class="keycap" />
 </ui:UXML>

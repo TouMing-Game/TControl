@@ -158,6 +158,90 @@ namespace TControl.Tests
             });
         }
 
+        // 向窗口发送位置明确的键盘画布手势。
+        private static void KeyboardPointer(TControlWindow window, EventType type, Vector2 position)
+        {
+            window.SendEvent(new Event { type = type, button = 0, clickCount = 1, mousePosition = position });
+        }
+
+        // 键盘编辑中的单击、取消和拖移分别验证历史边界，并恢复测试前的工作布局。
+        [UnityTest]
+        public IEnumerator KeyboardEditsCommitOnceAndCanBeUndone()
+        {
+            string path = Files.Folder + "layout.json";
+            string original = File.Exists(path) ? File.ReadAllText(path) : null;
+            var window = ScriptableObject.CreateInstance<TControlWindow>();
+            try
+            {
+                window.position = new Rect(130, 130, 1000, 650);
+                window.ShowUtility();
+                yield return null;
+                var root = window.rootVisualElement;
+                Click("edit");
+                window.Replace(TControlWindow.DefaultLayout());
+                yield return null;
+                var keys = root.Query<Label>(className: "keycap").ToList();
+                var key = keys.First(item => item.text == "Esc");
+                Vector2 center = key.worldBound.center;
+                int revision = window.Revision;
+                KeyboardPointer(window, EventType.MouseDown, center);
+                KeyboardPointer(window, EventType.MouseUp, center);
+                Assert.AreEqual(revision, window.Revision);
+                Assert.AreEqual("已选 1 键", root.Q<Label>("selection-count").text);
+
+                float start = window.Caps.First(cap => cap.Id == "Escape").X;
+                Vector2 target = center + Vector2.one * 42;
+                KeyboardPointer(window, EventType.MouseDown, center);
+                KeyboardPointer(window, EventType.MouseDrag, target);
+                Assert.AreEqual(start, window.Caps.First(cap => cap.Id == "Escape").X);
+                window.SendEvent(new Event { type = EventType.KeyDown, keyCode = KeyCode.Escape });
+                KeyboardPointer(window, EventType.MouseUp, target);
+                Assert.AreEqual(revision, window.Revision);
+                yield return null;
+
+                KeyboardPointer(window, EventType.MouseDown, center);
+                KeyboardPointer(window, EventType.MouseDrag, target);
+                KeyboardPointer(window, EventType.MouseUp, target);
+                Assert.AreEqual(revision + 1, window.Revision);
+                float moved = window.Caps.First(cap => cap.Id == "Escape").X;
+                Assert.Greater(moved, start);
+
+                Click("undo");
+                Assert.AreEqual(start, window.Caps.First(cap => cap.Id == "Escape").X);
+                Click("redo");
+                Assert.AreEqual(moved, window.Caps.First(cap => cap.Id == "Escape").X);
+                Assert.AreEqual("已选 1 键", root.Q<Label>("selection-count").text);
+                var copyButton = root.Q<Button>("copy");
+                root.Q<ScrollView>(className: "keyboard-form").ScrollTo(copyButton);
+                yield return null;
+                Click("copy");
+                Assert.AreEqual(99, window.Caps.Count);
+                Assert.AreEqual("已选 1 键", root.Q<Label>("selection-count").text);
+                var added = window.Caps[98];
+                var addedBounds = new Rect(added.X, added.Y, added.W, added.H);
+                Assert.IsFalse(window.Caps.Take(98).Any(cap => addedBounds.Overlaps(new Rect(cap.X, cap.Y, cap.W, cap.H))));
+
+                // 通过现有指针辅助方法点击布局命令。
+                void Click(string name)
+                {
+                    Pointer(window, name, EventType.MouseDown);
+                    Pointer(window, name, EventType.MouseUp);
+                }
+            }
+            finally
+            {
+                window.Close();
+                if (original == null)
+                {
+                    File.Delete(path);
+                }
+                else
+                {
+                    File.WriteAllText(path, original);
+                }
+            }
+        }
+
         // 编辑模式下的面板预览应立即反馈，且不注册游戏设备。
         [UnityTest]
         public IEnumerator EditModePadFeedback()

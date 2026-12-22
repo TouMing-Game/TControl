@@ -16,9 +16,79 @@
             </ui:VisualElement>
         </ui:VisualElement>
         <ui:VisualElement name="canvas">
-            <ui:VisualElement name="board" class="stage">
-                <ui:VisualElement name="caps" class="stage" picking-mode="Ignore" />
-                <ui:VisualElement name="marquee" picking-mode="Ignore"/>
+            <ui:VisualElement name="keys" class="stage keyboard-page">
+                <ui:VisualElement class="keyboard-toolbar">
+                    <ui:VisualElement class="keyboard-modes">
+                        <ui:Button name="operate" text="操作" class="on" />
+                        <ui:Button name="edit" text="编辑布局" />
+                    </ui:VisualElement>
+                    <ui:VisualElement name="layout-history" class="keyboard-actions">
+                        <ui:Button name="undo" text="撤销" />
+                        <ui:Button name="redo" text="重做" />
+                    </ui:VisualElement>
+                    <ui:Button name="save" text="保存布局" class="keyboard-primary"
+                        tooltip="保存当前工作布局。使用导出布局可另存 JSON。" />
+                </ui:VisualElement>
+                <ui:VisualElement class="keyboard-workspace">
+                    <ui:VisualElement class="keyboard-surface">
+                        <ui:VisualElement class="keyboard-card-header">
+                            <ui:Label text="键盘布局" class="keyboard-heading" />
+                            <ui:Label name="selection-count" class="keyboard-badge" />
+                            <ui:VisualElement class="grow" />
+                            <ui:Button name="zoom-out" text="−" tooltip="缩小" />
+                            <ui:Label name="zoom-level" text="100%" />
+                            <ui:Button name="zoom-in" text="+" tooltip="放大" />
+                            <ui:Button name="fit" text="适配" />
+                        </ui:VisualElement>
+                        <ui:VisualElement name="board" tabindex="0" focusable="true">
+                            <ui:VisualElement name="caps" class="stage" picking-mode="Ignore" />
+                            <ui:VisualElement name="marquee" picking-mode="Ignore" />
+                        </ui:VisualElement>
+                    </ui:VisualElement>
+                    <ui:VisualElement name="properties" class="keyboard-inspector">
+                        <ui:VisualElement class="keyboard-card-header">
+                            <ui:Label text="键位属性" class="keyboard-heading" />
+                        </ui:VisualElement>
+                        <ui:ScrollView class="keyboard-form" mode="Vertical" horizontal-scroller-visibility="Hidden">
+                            <ui:Label text="绑定" class="keyboard-section" />
+                            <ui:VisualElement class="keyboard-fields">
+                                <ui:DropdownField name="library" label="按键库" />
+                                <ui:Button name="add" text="添加按键" />
+                            </ui:VisualElement>
+                            <ui:Label name="selection-hint" class="keyboard-muted" />
+                            <ui:VisualElement name="key-fields">
+                                <ui:TextField name="label" label="显示文字" />
+                                <ui:TextField name="binding" label="键位" tooltip="支持组合键，例如 LeftShift+W" />
+                                <ui:DropdownField name="mode" label="触发方式" />
+                                <ui:Label text="尺寸与触发" class="keyboard-section" />
+                                <ui:VisualElement class="keyboard-fields">
+                                    <ui:FloatField name="w" label="宽" />
+                                    <ui:FloatField name="h" label="高" />
+                                </ui:VisualElement>
+                                <ui:VisualElement class="keyboard-fields">
+                                    <ui:IntegerField name="press" label="按下 ms" />
+                                    <ui:IntegerField name="gap" label="间隔 ms" />
+                                </ui:VisualElement>
+                                <ui:Button name="apply" text="应用属性" class="keyboard-primary" />
+                            </ui:VisualElement>
+                            <ui:Label text="操作" class="keyboard-section" />
+                            <ui:VisualElement class="keyboard-fields">
+                                <ui:Button name="copy" text="复制" />
+                                <ui:Button name="remove" text="删除" />
+                            </ui:VisualElement>
+                            <ui:VisualElement class="keyboard-fields">
+                                <ui:Button name="alignX" text="左对齐" />
+                                <ui:Button name="alignY" text="顶对齐" />
+                            </ui:VisualElement>
+                        </ui:ScrollView>
+                    </ui:VisualElement>
+                </ui:VisualElement>
+                <ui:VisualElement name="layout-files" class="keyboard-files">
+                    <ui:Button name="load" text="导入布局" />
+                    <ui:Button name="export-layout" text="导出布局" />
+                    <ui:Button name="reset" text="恢复 98 键" />
+                    <ui:Label text="拖动键位 · 空白处框选 · Shift 加选 · 中键平移 · 滚轮缩放" class="keyboard-muted" />
+                </ui:VisualElement>
             </ui:VisualElement>
             <ui:Instance template="Pad" name="padStage" class="stage"/>
             <ui:VisualElement name="gesture" class="stage">
@@ -109,37 +179,6 @@
                         </ui:VisualElement>
                     </ui:ScrollView>
                 </ui:VisualElement>
-            </ui:VisualElement>
-        </ui:VisualElement>
-        <ui:VisualElement name="keys" class="tools">
-            <ui:VisualElement name="properties" class="drawer">
-                <ui:VisualElement class="row ">
-                    <ui:DropdownField name="library" label="按键库" />
-                    <ui:Button name="add" text="添加" />
-                    <ui:Button name="remove" text="删除" />
-                    <ui:Button name="copy" text="复制" />
-                    <ui:Button name="alignX" text="左对齐" />
-                    <ui:Button name="alignY" text="顶对齐" />
-                    <ui:Button name="undo" text="撤销" />
-                    <ui:Button name="redo" text="重做" />
-                    <ui:Button name="reset" text="恢复98" />
-                </ui:VisualElement>
-                <ui:VisualElement class="row ">
-                    <ui:TextField name="label" label="文字" />
-                    <ui:TextField name="binding" label="键位" />
-                    <ui:DropdownField name="mode" label="类型" />
-                    <ui:FloatField name="w" label="宽" />
-                    <ui:FloatField name="h" label="高" />
-                    <ui:IntegerField name="press" label="按下ms" />
-                    <ui:IntegerField name="gap" label="间隔ms" />
-                    <ui:Button name="apply" text="应用" />
-                </ui:VisualElement>
-            </ui:VisualElement>
-            <ui:VisualElement class="row center">
-                <ui:Toggle name="edit" label="编辑布局" />
-                <ui:Button name="fit" text="适配" />
-                <ui:Button name="save" text="保存布局" />
-                <ui:Button name="load" text="载入布局" />
             </ui:VisualElement>
         </ui:VisualElement>
         <ui:VisualElement name="gamepad" class="tools">

@@ -278,19 +278,34 @@ namespace TControl
         internal static List<Cap> Layout(string json)
         {
             var caps = Read<List<Cap>>(json);
+            ValidateLayout(caps);
+            return caps;
+        }
+
+        // 在导入和提交前检查布局及键帽几何数据。
+        internal static void ValidateLayout(List<Cap> caps)
+        {
+            if (caps.Any(cap => cap == null))
+                throw new InvalidDataException("布局包含空键帽");
             if (caps.Count > 512 || caps.Select(c => c.Id).Distinct().Count() != caps.Count)
                 throw new InvalidDataException("布局数量超限或 ID 重复");
             foreach (var cap in caps)
             {
+                if (!float.IsFinite(cap.X) || !float.IsFinite(cap.Y) ||
+                    !float.IsFinite(cap.W + cap.X) || !float.IsFinite(cap.H + cap.Y))
+                {
+                    throw new InvalidDataException("无效键帽位置或尺寸 " + cap.Label);
+                }
                 // 过滤不可见控件、异常连发周期和未知操作模式。
                 if (string.IsNullOrWhiteSpace(cap.Id) || !(cap.W >= .5f && cap.H >= .5f)
                     || !new[] { "Hold", "Tap", "Toggle", "Repeat" }.Contains(cap.Mode)
                     || cap.PressMs < 1 || cap.GapMs < 1)
                     throw new InvalidDataException("无效键帽 " + cap.Label);
+                if (string.IsNullOrWhiteSpace(cap.Keys))
+                    throw new InvalidDataException("键位不能为空");
                 foreach (var key in cap.Keys.Split('+'))
                     Clip.Parse<Key>(key);
             }
-            return caps;
         }
     }
 }

@@ -30,6 +30,24 @@ namespace TControl
         internal string Run;
         // 最近的投递回执。
         internal readonly Queue<object> Receipts = new();
+        // 首批实际放行前调用，返回 false 时等待下次游戏输入更新。
+        private Func<bool> _firstBatch;
+        // 任务回放要求每次数字输入变更具有独立的输入更新。
+        private bool _taskPlayback;
+        // 本轮回读前的键盘状态，用于检查已抬起的键。
+        private string[] _previousKeys = Array.Empty<string>();
+        // 本轮回读前的手柄状态，用于检查已抬起的按钮。
+        private string[] _previousButtons = Array.Empty<string>();
+        // 第一次投递的游戏帧。
+        internal int FirstFrame { get; private set; }
+        // 本轮已经回读的输入更新次数。
+        internal int ReadUpdates { get; private set; }
+        // 最新回读覆盖的累计投递批次数。
+        internal int ReadIndex { get; private set; }
+        // 首次不匹配的输入更新结束时的批次计数。
+        internal int? FirstMismatch { get; private set; }
+        // 当前 Run 已投递的总批数，包括循环的历史批次。
+        internal int AppliedCount { get; private set; }
         // 实时批次。
         private readonly Queue<Batch> _pending = new();
         // 合并同一输入更新前的连续摇杆位移，按钮和扳机边沿保持独立。
@@ -91,6 +109,13 @@ namespace TControl
             Run = Guid.NewGuid().ToString("N");
             Receipts.Clear();
             Index = 0;
+            FirstFrame = -1;
+            ReadUpdates = 0;
+            ReadIndex = 0;
+            AppliedCount = 0;
+            FirstMismatch = null;
+            _previousKeys = Array.Empty<string>();
+            _previousButtons = Array.Empty<string>();
             Result = "Running";
         }
 
@@ -160,19 +185,29 @@ namespace TControl
         }
 
         // 使用独立副本，防止编辑时间线时改变执行内容。
-        internal void Play(Clip clip, float speed, bool loop)
+        internal void Play(Clip clip, float speed, bool loop, Func<bool> firstBatch = null)
         {
             clip.Check();
             if (!(speed >= .1f && speed <= 8))
                 throw new ArgumentException("倍速范围 0.1～8");
             Stop();
             Start();
-            _clip = Files.Read<Clip>(Files.Json(clip));
-            foreach (var batch in _clip.Batches)
-                Prepare(batch);
-            _start = EditorApplication.timeSinceStartup;
-            _speed = speed;
-            _loop = loop;
+            try
+            {
+                _firstBatch = firstBatch;
+                _taskPlayback = firstBatch != null;
+                _clip = Files.Read<Clip>(Files.Json(clip));
+                foreach (var batch in _clip.Batches)
+                    Prepare(batch);
+                _start = EditorApplication.timeSinceStartup;
+                _speed = speed;
+                _loop = loop;
+            }
+            catch
+            {
+                Stop();
+                throw;
+            }
         }
 
         // 只在游戏输入更新前发送，保留相邻按下与抬起之间的一次采样。
@@ -218,12 +253,21 @@ namespace TControl
                 var first = _clip.Batches[Index];
                 if (first.TUs > due)
                     return;
+                if (_firstBatch != null)
+                {
+                    if (!_firstBatch())
+                        return;
+                    _firstBatch = null;
+                    _start = EditorApplication.timeSinceStartup - first.TUs / (1000000d * _speed);
+                    due = first.TUs;
+                }
                 do
                 {
                     Apply(_clip.Batches[Index]);
                 }
+                // 任务需要独立回读数字输入边沿，高频移动仍可合并到同一次更新。
                 while (Index < _clip.Batches.Count && _clip.Batches[Index].TUs <= due &&
-                    (_clip.Batches[Index].TUs == first.TUs || Motion(_clip.Batches[Index])));
+                    ((!_taskPlayback && _clip.Batches[Index].TUs == first.TUs) || Motion(_clip.Batches[Index])));
             }
             catch (Exception error)
             {
@@ -271,6 +315,9 @@ namespace TControl
                     Fingers[touch.Id] = touch;
             }
             _time = batch.TUs;
+            if (AppliedCount == 0)
+                FirstFrame = Time.frameCount;
+            AppliedCount++;
             Index++;
             _sent = true;
         }
@@ -287,10 +334,47 @@ namespace TControl
             bool matched = Keys.All(k => _keyboard[Clip.Parse<Key>(k)].isPressed)
                 && Buttons.All(k => _pad[Clip.Parse<GamepadButton>(k)].isPressed)
                 && contacts.Length == Fingers.Count && contacts.All(Fingers.ContainsKey);
+            if (_taskPlayback)
+                matched = matched && ReleasesAndAxesMatch();
+            _previousKeys = Keys;
+            _previousButtons = Buttons;
+            ReadUpdates++;
+            ReadIndex = AppliedCount;
+            if (!matched)
+                FirstMismatch ??= ReadIndex;
             Receipts.Enqueue(new { Index, Frame, tUs = _time, contacts, matched,
                 elapsedUs = (long)((EditorApplication.timeSinceStartup - _start) * 1000000) });
             if (Receipts.Count > 128)
                 Receipts.Dequeue();
+        }
+
+        // 回读任务实际释放的键和按钮，并验证已裁剪的手柄轴目标。
+        private bool ReleasesAndAxesMatch()
+        {
+            foreach (string name in _previousKeys)
+            {
+                var key = Clip.Parse<Key>(name);
+                if (_keyboard[key].isPressed && !Keys.Any(current => Clip.Parse<Key>(current) == key))
+                    return false;
+            }
+
+            if (_pad == null)
+                return true;
+            foreach (string name in _previousButtons)
+            {
+                var button = Clip.Parse<GamepadButton>(name);
+                if (_pad[button].isPressed && !Buttons.Any(current => Clip.Parse<GamepadButton>(current) == button))
+                    return false;
+            }
+
+            const float tolerance = 0.01f;
+            var left = Vector2.ClampMagnitude(new Vector2(Axes[0], Axes[1]), 1);
+            var right = Vector2.ClampMagnitude(new Vector2(Axes[2], Axes[3]), 1);
+            // 所有回读值均与虚拟设备实际写入的未处理值比较。
+            return Vector2.Distance(_pad.leftStick.ReadUnprocessedValue(), left) <= tolerance
+                && Vector2.Distance(_pad.rightStick.ReadUnprocessedValue(), right) <= tolerance
+                && Mathf.Abs(_pad.leftTrigger.ReadUnprocessedValue() - Axes[4]) <= tolerance
+                && Mathf.Abs(_pad.rightTrigger.ReadUnprocessedValue() - Axes[5]) <= tolerance;
         }
 
         // 重置自建设备以触发按键和触摸取消。
@@ -318,6 +402,8 @@ namespace TControl
             Active = false;
             Result = reason;
             _clip = null;
+            _firstBatch = null;
+            _taskPlayback = false;
             _sent = false;
             InputSystem.onBeforeUpdate -= Before;
             InputSystem.onAfterUpdate -= After;
