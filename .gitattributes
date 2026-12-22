@@ -1,1 +1,2 @@
 Documentation~/*.png -filter -diff -merge -text
+Editor/Icons/*.png -filter -diff -merge -text
