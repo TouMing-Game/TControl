@@ -149,7 +149,7 @@ namespace TControl
             Field<RectField>("area").value = new Rect(0, 0, 1, 1);
             Field<TextField>("exe").value = EditorPrefs.GetString("TControl.Adb", "adb");
             Field<TextField>("exe").RegisterValueChangedCallback(e => EditorPrefs.SetString("TControl.Adb", e.newValue));
-            Field<Toggle>("lock").RegisterValueChangedCallback(_ => Stop());
+            BindPads();
             for (int i = 0, count = _tabs.Length; i < count; i++)
             {
                 int index = i;
@@ -209,7 +209,7 @@ namespace TControl
         // 松手后仅保留显式锁定的扳机值。
         private void ReleaseTrigger(int index)
         {
-            if (_axes[index] > 0 && !Field<Toggle>("lock").value)
+            if (LocalPad.Axes[index] > 0 && !LocalPad.Locked)
                 Guard(() => Trigger(index, 0));
         }
 
@@ -231,7 +231,8 @@ namespace TControl
         {
             if (_json && page != 2)
                 EditJson();
-            if (_tab != page)
+            // 浏览回放或外部控制的各手柄时保留会话，手动切换工具页仍会急停。
+            if (_tab != page && !RemotePad)
             {
                 Stop();
             }
@@ -246,10 +247,12 @@ namespace TControl
             Show("padStage", page == 1);
             Show("phoneStage", page == 2 && !_json);
             ResizeViews();
+            if (page == 1)
+                DisplayPad();
             _note = page switch
             {
                 0 => KeyboardHint(),
-                1 => "拖动摇杆 · 勾选锁定可组合输入 · 编辑模式仅预览，进入播放模式控制游戏",
+                1 => "锁定后可切换手柄组合输入 · 绿色表示有输入 · 编辑模式仅预览",
                 _ => "在黑屏内拖动叠录 · 拖动色条可移动轨道 · 点击刻度定位"
             };
         }
@@ -307,17 +310,18 @@ namespace TControl
         {
             _previewing = false;
             _driver.Stop();
+            ExternalInput = false;
             _held.Clear();
             _last = "";
 
-            _buttons.Clear();
-            _highlightUntil.Clear();
-            _axes = new float[6];
+            foreach (var pad in _localPads)
+                pad.Clear();
+            if (_tab == 1 && _padKeys != null)
+                DisplayPad();
             CancelKeyboardGesture();
             _stroke = null;
             _screen?.MarkDirtyRepaint();
             _panning = false;
-            ExternalInput = false;
             _phone.End(_clip);
         }
 

@@ -55,6 +55,52 @@ namespace TControl
         public float Y;
     }
 
+    internal sealed class PadInput
+    {
+        // 对应窗口的 P1～P4，与物理设备顺序无关。
+        internal const int MaxCount = 4;
+        // 手柄编号从 1 开始。
+        [JsonProperty(Required = Required.Always)]
+        public int Id;
+        // 省略时保持该手柄的按键集合。
+        public string[] Buttons;
+        // 左右摇杆各两轴及左右扳机，省略时保持该手柄的轴值。
+        public float[] Axes;
+        // 当前是否有按键按住或轴未回中。
+        internal bool Held => Buttons?.Length > 0 || (Axes != null && Array.Exists(Axes, value => value != 0));
+
+        // 仅覆盖本次提供的部分，输入数组在投递后保持只读。
+        internal void Merge(PadInput input)
+        {
+            Buttons = input.Buttons ?? Buttons;
+            Axes = input.Axes ?? Axes;
+        }
+
+        // 在注册设备前检查手柄编号、按键及六轴快照。
+        internal void Check()
+        {
+            if (Id < 1 || Id > MaxCount)
+                throw new InvalidDataException($"手柄编号须为 1～{MaxCount}");
+            if (Buttons == null && Axes == null)
+                throw new InvalidDataException($"P{Id} 缺少按键或轴值");
+            if (Buttons != null)
+            {
+                foreach (string name in Buttons)
+                    Clip.Parse<GamepadButton>(name);
+            }
+            if (Axes == null)
+                return;
+            if (Axes.Length != 6)
+                throw new InvalidDataException($"P{Id} 需要六个轴值");
+            for (int i = 0, count = Axes.Length; i < count; i++)
+            {
+                float value = Axes[i];
+                if (!(value >= (i < 4 ? -1 : 0) && value <= 1))
+                    throw new InvalidDataException($"P{Id} 轴越界");
+            }
+        }
+    }
+
     internal sealed class Batch
     {
         // 相对片段起点的微秒。
@@ -63,10 +109,55 @@ namespace TControl
         public Contact[] Touches = Array.Empty<Contact>();
         // 非空时覆盖当前键盘快照。
         public string[] Keys;
-        // 非空时覆盖手柄按键。
+        // 兼容原片段，顶层按键始终对应 P1。
         public string[] Buttons;
-        // 左右摇杆各两轴及左右扳机。
+        // 兼容原片段，顶层六轴始终对应 P1。
         public float[] Axes;
+        // 同一次输入更新内需要改变的各手柄。
+        public PadInput[] Gamepads;
+        // 轨道编辑与回放均需区分手柄批次和纯触摸移动。
+        internal bool HasPadInput => Buttons != null || Axes != null || Gamepads?.Length > 0;
+
+        // 将旧格式和显式编号统一为按手柄分开的变化。
+        internal IEnumerable<PadInput> PadInputs()
+        {
+            if (Buttons != null || Axes != null)
+                yield return new PadInput { Id = 1, Buttons = Buttons, Axes = Axes };
+            if (Gamepads == null)
+                yield break;
+            foreach (var input in Gamepads)
+                yield return input;
+        }
+
+        // 同批次每个手柄只能出现一次，避免两份状态按顺序互相覆盖。
+        internal void CheckPads()
+        {
+            if (Gamepads?.Length > PadInput.MaxCount)
+                throw new InvalidDataException("手柄数量超限");
+            int seen = 0;
+            foreach (var input in PadInputs())
+            {
+                if (input == null)
+                    throw new InvalidDataException("手柄输入不能为空");
+                input.Check();
+                int bit = 1 << (input.Id - 1);
+                if ((seen & bit) != 0)
+                    throw new InvalidDataException($"同批次重复指定 P{input.Id}");
+                seen |= bit;
+            }
+        }
+
+        // 累积各手柄的最后状态，供裁剪起点和任务终点检查共用。
+        internal void MergePads(PadInput[] states)
+        {
+            if (!HasPadInput)
+                return;
+            foreach (var input in PadInputs())
+            {
+                var state = states[input.Id - 1] ??= new PadInput { Id = input.Id };
+                state.Merge(input);
+            }
+        }
     }
 
     internal sealed class Clip
@@ -91,6 +182,7 @@ namespace TControl
             try
             {
                 var initial = new Batch();
+                var pads = new PadInput[PadInput.MaxCount];
                 bool started = false;
                 foreach (var batch in Batches)
                 {
@@ -98,9 +190,8 @@ namespace TControl
                         break;
                     if (batch.TUs <= start)
                     {
-                        initial.Buttons = batch.Buttons ?? initial.Buttons;
                         initial.Keys = batch.Keys ?? initial.Keys;
-                        initial.Axes = batch.Axes ?? initial.Axes;
+                        batch.MergePads(pads);
                     }
                     else
                     {
@@ -113,7 +204,7 @@ namespace TControl
                         result.Batches.Add(new Batch
                         {
                             TUs = batch.TUs - start, Touches = batch.Touches, Keys = batch.Keys,
-                            Buttons = batch.Buttons, Axes = batch.Axes
+                            Buttons = batch.Buttons, Axes = batch.Axes, Gamepads = batch.Gamepads
                         });
                     }
                     foreach (var touch in batch.Touches)
@@ -129,6 +220,16 @@ namespace TControl
                     initial.Touches = Boundary(active, "began");
                     result.Batches.Add(initial);
                 }
+                // P1 仍以原有格式导出，单手柄片段无需增加新字段。
+                var primary = pads[0];
+                initial.Buttons = primary?.Buttons;
+                initial.Axes = primary?.Axes;
+                var others = pads
+                    .Skip(1)
+                    .Where(pad => pad != null)
+                    .ToArray();
+                if (others.Length > 0)
+                    initial.Gamepads = others;
                 result.Batches.Add(new Batch { TUs = end - start, Touches = Boundary(active, "ended") });
                 result.Check();
                 return result;
@@ -194,27 +295,16 @@ namespace TControl
                 long previous = -1;
                 foreach (var batch in Batches)
                 {
+                    if (batch == null)
+                        throw new InvalidDataException("批次不能为空");
                     if (batch.TUs < 0 || batch.TUs < previous || batch.TUs > 3600000000L)
                         throw new InvalidDataException($"时间越界 {batch.TUs}");
                     previous = batch.TUs;
                     if (batch.Keys != null)
                         foreach (var key in batch.Keys)
                             Parse<Key>(key);
-                    if (batch.Buttons != null)
-                        foreach (var button in batch.Buttons)
-                            Parse<GamepadButton>(button);
-                    var axes = batch.Axes;
-                    if (axes != null)
-                    {
-                        if (axes.Length != 6)
-                            throw new InvalidDataException("需要六个轴值");
-                        for (int i = 0, count = axes.Length; i < count; i++)
-                        {
-                            var value = axes[i];
-                            if (!(value >= (i < 4 ? -1 : 0) && value <= 1))
-                                throw new InvalidDataException("轴越界");
-                        }
-                    }
+                    if (batch.HasPadInput)
+                        batch.CheckPads();
                     foreach (var touch in batch.Touches)
                     {
                         int id = touch.Id;

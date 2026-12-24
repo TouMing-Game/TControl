@@ -146,6 +146,54 @@ namespace TControl.Tests
             Assert.AreEqual(.5f, trimmed.Batches[2].Touches.Single().X, .001f);
         }
 
+        // 旧格式 P1 和带编号的输入可混用，裁剪要分别合并同一手柄的按键与轴。
+        [Test]
+        public void TrimKeepsIndependentPadSnapshots()
+        {
+            var clip = Files.Read<Clip>(@"{'batches':[
+                {'buttons':['South'],'gamepads':[{'id':2,'axes':[-1,0,0,0,0,0.5]}]},
+                {'tUs':10,'gamepads':[{'id':1,'axes':[1,0,0,0,0,0]},{'id':2,'buttons':['East']}]},
+                {'tUs':30,'gamepads':[{'id':2,'buttons':[]}]}
+            ]}");
+            var trimmed = clip.Trim(20, 40);
+            var copy = Files.Read<Clip>(Files.Json(trimmed));
+            copy.Check();
+            var start = copy.Batches[0];
+            CollectionAssert.AreEqual(new[] { "South" }, start.Buttons);
+            Assert.AreEqual(1, start.Axes[0]);
+            var second = start.Gamepads.Single();
+            Assert.AreEqual(2, second.Id);
+            CollectionAssert.AreEqual(new[] { "East" }, second.Buttons);
+            Assert.AreEqual(-1, second.Axes[0]);
+            Assert.AreEqual(.5f, second.Axes[5]);
+            var release = copy.Batches[1];
+            Assert.AreEqual(10, release.TUs);
+            var change = release.Gamepads.Single();
+            CollectionAssert.IsEmpty(change.Buttons);
+            var original = clip.Batches[0];
+            Assert.IsNull(original.Axes);
+            Assert.IsNull(original.Gamepads.Single().Buttons);
+        }
+
+        // 任一手柄无效时整批拒绝，旧字段不能与显式 P1 争用同一设备。
+        [TestCase("{'gamepads':[null]}")]
+        [TestCase("{'gamepads':[{'id':0,'buttons':[]}]}")]
+        [TestCase("{'gamepads':[{'id':5,'buttons':[]}]}")]
+        [TestCase("{'gamepads':[{'id':2}]}")]
+        [TestCase("{'gamepads':[{'id':2,'buttons':['BadButton']}]}")]
+        [TestCase("{'gamepads':[{'id':3,'axes':[0,0,0,0,0,-1]}]}")]
+        [TestCase("{'gamepads':[{'id':4,'axes':[0,0]}]}")]
+        [TestCase("{'gamepads':[{'id':2,'buttons':[]},{'id':2,'buttons':[]}]}")]
+        [TestCase("{'buttons':[],'gamepads':[{'id':1,'axes':[0,0,0,0,0,0]}]}")]
+        public void InvalidPadRejectsWholeBatch(string json)
+        {
+            var driver = new Driver();
+            var batch = Files.Read<Batch>(json);
+            Assert.Throws<InvalidDataException>(() => driver.Send(batch));
+            Assert.IsFalse(driver.Active);
+            CollectionAssert.IsEmpty(driver.Gamepads);
+        }
+
         // 从编辑器窗口发送真实鼠标事件，包括捕获后的拖动与释放。
         private static void Pointer(TControlWindow window, string name, EventType type, float dx = 0, float dy = 0)
         {
@@ -249,6 +297,71 @@ namespace TControl.Tests
             yield return CheckPad(false);
         }
 
+        // 用真实窗口切换手柄，检查锁定、死区、按键反馈与单独释放。
+        [UnityTest]
+        public IEnumerator PadSelectorsPreserveIndependentLocks()
+        {
+            int originalCount = Gamepad.all.Count;
+            var window = ScriptableObject.CreateInstance<TControlWindow>();
+            try
+            {
+                window.position = new Rect(160, 160, 780, 480);
+                window.ShowPopup();
+                window.Focus();
+                var root = window.rootVisualElement;
+                for (int i = 0; i < 60 && !(root.Q("pad")?.worldBound.width > 0); i++)
+                    yield return null;
+                Click("pad");
+                for (int i = 0; i < 60 && !(root.Q("South").worldBound.width > 0); i++)
+                    yield return null;
+                var locked = root.Q<Toggle>("lock");
+                var dead = root.Q<Slider>("dead");
+                var lt = root.Q<Slider>("lt");
+                locked.value = true;
+                dead.value = .25f;
+                lt.value = .65f;
+                Click("South");
+                Click("pad-2");
+                Assert.IsFalse(locked.value);
+                Assert.AreEqual(.12f, dead.value, .001f);
+                Assert.AreEqual(0, lt.value);
+                Assert.IsFalse(root.Q("South").ClassListContains("down"));
+                Assert.IsTrue(root.Q("pad-1").ClassListContains("held"));
+                locked.value = true;
+                Click("East");
+                Click("pad-1");
+                Assert.IsTrue(locked.value);
+                Assert.AreEqual(.25f, dead.value, .001f);
+                Assert.AreEqual(.65f, lt.value, .001f);
+                Assert.IsTrue(root.Q("South").ClassListContains("down"));
+                Assert.IsFalse(root.Q("East").ClassListContains("down"));
+                Click("release-pad");
+                Assert.IsFalse(root.Q("pad-1").ClassListContains("held"));
+                Assert.AreEqual(0, lt.value);
+                Click("pad-2");
+                Assert.IsTrue(root.Q("East").ClassListContains("down"));
+                locked.value = false;
+                Assert.IsFalse(root.Q("East").ClassListContains("down"));
+                Click("pad-4");
+                locked.value = true;
+                Click("North");
+                Click("stop");
+                Assert.IsFalse(root.Q("pad-4").ClassListContains("held"));
+                Assert.AreEqual(originalCount, Gamepad.all.Count);
+
+                // 通过窗口的按下与抬起事件驱动实际控件。
+                void Click(string name)
+                {
+                    Pointer(window, name, EventType.MouseDown);
+                    Pointer(window, name, EventType.MouseUp);
+                }
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+
         // 检查面板图形、真实按压和游戏输入三者保持一致。
         private static IEnumerator CheckPad(bool playing)
         {
@@ -338,7 +451,145 @@ namespace TControl.Tests
             yield return new EnterPlayMode();
             yield return CheckPad(true);
             yield return CheckPlayer();
+            yield return CheckMultiplePads();
+            yield return CheckPadPlaybackPanel();
             yield return new ExitPlayMode();
+        }
+
+        // 切到手柄页查看回放应保留控制权，并按实际投递的按键别名和扳机值显示。
+        private static IEnumerator CheckPadPlaybackPanel()
+        {
+            var window = ScriptableObject.CreateInstance<TControlWindow>();
+            try
+            {
+                window.position = new Rect(160, 160, 1000, 520);
+                window.ShowPopup();
+                window.Focus();
+                var root = window.rootVisualElement;
+                for (int i = 0; i < 60 && !(root.Q("pad")?.worldBound.width > 0); i++)
+                    yield return null;
+                var driver = window.InputDriver;
+                var clip = Files.Read<Clip>(@"{'batches':[
+                    {'gamepads':[{'id':2,'buttons':['A','RightTrigger'],'axes':[1,1,0,0,0,0]}]},
+                    {'tUs':30000000,'gamepads':[{'id':2,'buttons':[],'axes':[0,0,0,0,0,0]}]}
+                ]}");
+                driver.Play(clip, 1, false);
+                for (int i = 0; i < 60 && driver.ReadIndex == 0; i++)
+                    yield return null;
+                Assert.AreEqual(1, driver.ReadIndex, driver.Result);
+                Assert.AreEqual(2, driver.Gamepads.Single().Id);
+                CollectionAssert.IsEmpty(driver.Buttons);
+                Pointer(window, "pad", EventType.MouseDown);
+                Pointer(window, "pad", EventType.MouseUp);
+                yield return null;
+                Assert.IsFalse(root.Q("South").ClassListContains("down"));
+                Assert.IsTrue(root.Q("pad-2").ClassListContains("held"));
+                Pointer(window, "pad-2", EventType.MouseDown);
+                Pointer(window, "pad-2", EventType.MouseUp);
+                Assert.IsTrue(root.Q("South").ClassListContains("down"));
+                Assert.AreEqual(1, root.Q<Slider>("rt").value);
+                Assert.IsFalse(root.Q("release-pad").enabledInHierarchy);
+                Assert.IsTrue(driver.Playing);
+                Assert.IsNull(driver.FirstMismatch);
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+
+        // 在同一次游戏更新内读四台设备，单独松键后核对回放和非自建设备的生命周期。
+        private static IEnumerator CheckMultiplePads()
+        {
+            var driver = new Driver();
+            var unrelated = InputSystem.AddDevice<Gamepad>();
+            int originalCount = Gamepad.all.Count;
+            bool simultaneous = false;
+            bool independent = false;
+            bool separateSticks = false;
+            var down = Files.Read<Batch>(@"{
+                'buttons':['South'],'axes':[1,0,0,0,0,0],
+                'gamepads':[
+                    {'id':2,'buttons':['East'],'axes':[-1,0,0,0,0,0.5]},
+                    {'id':3,'buttons':['LeftTrigger']},
+                    {'id':4,'buttons':['Start']}
+                ]
+            }");
+            var release = Files.Read<Batch>("{'gamepads':[{'id':2,'buttons':[]}]}");
+            try
+            {
+                driver.Send(down);
+                Assert.AreEqual(originalCount + 4, Gamepad.all.Count);
+                var first = Gamepad.all.Single(pad => pad.name == "TControlP1");
+                var second = Gamepad.all.Single(pad => pad.name == "TControlP2");
+                var third = Gamepad.all.Single(pad => pad.name == "TControlP3");
+                var fourth = Gamepad.all.Single(pad => pad.name == "TControlP4");
+                InputSystem.onAfterUpdate += Observe;
+                try
+                {
+                    driver.Send(release);
+                    driver.SendStick(1, new[] { .25f, 0, 0, 0, 0, 0 });
+                    driver.SendStick(1, new[] { .75f, 0, 0, 0, 0, 0 });
+                    driver.SendStick(2, new[] { -.5f, 0, 0, 0, 0, 0 });
+                    for (int i = 0; i < 90 && driver.ReadIndex < 4; i++)
+                        yield return null;
+                    Assert.AreEqual(4, driver.ReadUpdates, driver.Result);
+                    Assert.IsTrue(simultaneous, "四台设备未同时生效");
+                    Assert.IsTrue(independent, "P2 松键影响了其他手柄或轴");
+                    Assert.IsTrue(separateSticks, "连续摇杆采样跨手柄覆盖");
+                    Assert.IsNull(driver.FirstMismatch);
+                    Assert.AreEqual(4, driver.Gamepads.Count());
+                }
+                finally
+                {
+                    InputSystem.onAfterUpdate -= Observe;
+                }
+
+                driver.Stop();
+                Assert.AreEqual(originalCount, Gamepad.all.Count);
+                Assert.IsTrue(unrelated.added);
+                CollectionAssert.IsEmpty(driver.Gamepads);
+                CollectionAssert.IsEmpty(driver.Buttons);
+                var clip = new Clip { Batches = { down, release } };
+                driver.Play(clip, 1, false, () => true);
+                for (int i = 0; i < 90 && driver.Active; i++)
+                    yield return null;
+                Assert.AreEqual("Completed", driver.Result);
+                Assert.AreEqual(2, driver.ReadUpdates);
+                Assert.IsNull(driver.FirstMismatch);
+                Assert.AreEqual(originalCount, Gamepad.all.Count);
+                Assert.IsTrue(unrelated.added);
+
+                // 只从游戏缓冲读取，分别核对同帧投递、仅松键和摇杆合并。
+                void Observe()
+                {
+                    if (UnityEngine.InputSystem.LowLevel.InputState.currentUpdateType ==
+                        UnityEngine.InputSystem.LowLevel.InputUpdateType.Editor)
+                    {
+                        return;
+                    }
+                    // 两个摇杆方向相反，P2 仅释放按钮时四台设备的其他输入都应保持。
+                    bool held = first.buttonSouth.isPressed && !second.buttonSouth.isPressed
+                        && first.leftStick.x.ReadValue() > .9f && second.leftStick.x.ReadValue() < -.9f
+                        && second.rightTrigger.ReadValue() == .5f && third.leftTrigger.isPressed
+                        && fourth.startButton.isPressed;
+                    if (driver.Index == 1)
+                        simultaneous = held && second.buttonEast.isPressed;
+                    if (driver.Index == 2)
+                        independent = held && !second.buttonEast.isPressed;
+                    if (driver.Index == 4)
+                    {
+                        // 两个手柄各自保留最后一次采样，任一手柄被覆盖都视为失败。
+                        separateSticks = first.leftStick.ReadUnprocessedValue().x == .75f
+                            && second.leftStick.ReadUnprocessedValue().x == -.5f;
+                    }
+                }
+            }
+            finally
+            {
+                driver.Stop();
+                InputSystem.RemoveDevice(unrelated);
+            }
         }
 
         // 在域重载完成后再创建捕获状态的测试协程。

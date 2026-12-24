@@ -76,6 +76,9 @@
 #binding, #serial, #exe, #area { flex-grow: 1; }
 
 #lt, #rt, #dead { width: 145px; }
+#pad-slots .pad-slot { width: 90px; padding: 0 4px; }
+#pad-slots .pad-slot.held { color: #85eac3; border-bottom-color: #85eac3; border-bottom-width: 3px; }
+#pad-controls .press { width: 42px; padding: 0; }
 #clock { min-width: 80px; -unity-text-align: middle-center; }
 .panel .unity-base-slider__dragger { background-color: #478cff; border-color: #478cff; }
 #canvas { flex-grow: 1; flex-basis: 0; min-height: 85px; overflow: hidden; }

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.Pool;
 using UnityEngine.UIElements;
 
@@ -34,10 +35,42 @@ namespace TControl
         private readonly HashSet<Cap> _selection = new();
         // 键帽按下时间。
         private readonly Dictionary<Cap, double> _held = new();
-        // 手柄按键集合。
-        private readonly HashSet<string> _buttons = new();
-        // 手柄轴本地快照。
-        private float[] _axes = new float[6];
+        // 每个编号保留独立的操作状态和手感设置。
+        private sealed class PadPanel
+        {
+            // 此手柄正在按住的按钮。
+            internal readonly HashSet<string> Buttons = new();
+            // 本地摇杆和扳机快照。
+            internal readonly float[] Axes = new float[6];
+            // 轻触高亮截止时间，单位为编辑器启动后的秒数。
+            internal readonly Dictionary<string, double> HighlightUntil = new();
+            // 松手后是否保留输入。
+            internal bool Locked;
+            // 本手柄的摇杆死区。
+            internal float DeadZone = .12f;
+            // 该编号对应的切换按钮。
+            internal Button Selector;
+            // 是否有尚未释放的手动输入。
+            internal bool Held => Buttons.Count != 0 || Array.Exists(Axes, value => value != 0);
+
+            // 释放输入时保留手柄设置。
+            internal void Clear()
+            {
+                Buttons.Clear();
+                HighlightUntil.Clear();
+                Array.Clear(Axes, 0, Axes.Length);
+            }
+        }
+
+        // 切换操作目标不影响其他手柄已锁定的状态。
+        private readonly PadPanel[] _localPads = Enumerable
+            .Range(1, PadInput.MaxCount)
+            .Select(_ => new PadPanel())
+            .ToArray();
+        // 当前操作或查看的手柄编号。
+        private int _padId = 1;
+        // 当前选中手柄的手动操作状态。
+        private PadPanel LocalPad => _localPads[_padId - 1];
         // 当前笔画。
         private List<Batch> _stroke;
         // 笔画开始秒数。
@@ -50,8 +83,6 @@ namespace TControl
         private readonly Dictionary<Cap, Label> _legends = new();
         // 手柄按钮模板。
         private List<Label> _padKeys;
-        // 即使按下和释放都发生在一次重绘间隔内，也让轻触反馈可见。
-        private readonly Dictionary<string, double> _highlightUntil = new();
         // 键帽资源。
         private VisualTreeAsset _keyTemplate;
         // 画布上的单位像素宽度。
@@ -130,6 +161,8 @@ namespace TControl
             foreach (var key in _padKeys)
             {
                 string name = key.name;
+                if (name is not ("LT" or "RT"))
+                    key.userData = Clip.Parse<GamepadButton>(name);
                 if (key.ClassListContains("option"))
                 {
                     key.RegisterCallback<GeometryChangedEvent>(e =>
@@ -144,6 +177,7 @@ namespace TControl
                 }
                 Capture(key, (_, _) => PadButton(name, true), null, _ => PadButton(name, false));
             }
+            SelectPad(_padId);
             for (int i = 0; i < 2; i++)
             {
                 int axis = i * 2;
@@ -209,7 +243,7 @@ namespace TControl
                 if (!key.ClassListContains("press"))
                     key.style.fontSize = Mathf.Max(9, scale * (key.ClassListContains("face") ? 27 : 16));
             }
-            Field<Label>("emblem").style.fontSize = 32 * scale;
+            Field<Label>("emblem").style.fontSize = 22 * scale;
             size = Field<VisualElement>("phoneStage").contentRect.size;
             if (!(size.x > 0 && size.y > 0))
                 return;
@@ -518,30 +552,104 @@ namespace TControl
         // 手动控制时立即绘制本地状态，回放或远程接管时显示设备状态。
         private bool RemotePad => _driver.Playing || ExternalInput;
 
+        // 复用同一套手柄控件，按选中编号读取和修改设置。
+        private void BindPads()
+        {
+            for (int i = 0, count = _localPads.Length; i < count; i++)
+            {
+                int id = i + 1;
+                string name = "pad-" + id;
+                _localPads[i].Selector = Field<Button>(name);
+                Bind(name, () => SelectPad(id));
+            }
+            Bind("release-pad", ReleasePad);
+            Field<Slider>("dead").RegisterValueChangedCallback(e => LocalPad.DeadZone = e.newValue);
+            Field<Toggle>("lock").RegisterValueChangedCallback(e => Guard(() =>
+            {
+                LocalPad.Locked = e.newValue;
+                if (!e.newValue)
+                    ReleasePad();
+            }));
+        }
+
+        // 切换只刷新控件，不向游戏补发输入或中断外部租约。
+        private void SelectPad(int id)
+        {
+            _padId = id;
+            Field<Toggle>("lock").SetValueWithoutNotify(LocalPad.Locked);
+            Field<Slider>("dead").SetValueWithoutNotify(LocalPad.DeadZone);
+            Field<Label>("emblem").text = "P" + id;
+            DisplayPad();
+        }
+
+        // 仅让当前手柄回中，保留已注册设备及其他手柄的输入。
+        private void ReleasePad()
+        {
+            if (RemotePad)
+                return;
+            bool held = LocalPad.Held;
+            LocalPad.Clear();
+            if (held)
+            {
+                SendPad();
+            }
+            else
+            {
+                DisplayPad();
+            }
+        }
+
         // 编辑模式和暂停时只预览，播放时同步实际设备。
         private void SendPad()
         {
             if (RemotePad)
                 return;
             DisplayPad();
-            if (EditorApplication.isPlaying && !EditorApplication.isPaused)
-                _driver.Send(new Batch { Buttons = _buttons.ToArray(), Axes = (float[])_axes.Clone() });
+            if (!EditorApplication.isPlaying)
+                return;
+            if (EditorApplication.isPaused)
+                return;
+            var input = new PadInput
+            {
+                Id = _padId, Buttons = LocalPad.Buttons.ToArray(), Axes = (float[])LocalPad.Axes.Clone()
+            };
+            _driver.Send(new Batch { Gamepads = new[] { input } });
         }
 
         // 将按住、锁定和模拟轴反馈到同一批控件。
         private void DisplayPad()
         {
             bool remote = RemotePad;
-            var axes = remote ? _driver.Axes : _axes;
+            var local = LocalPad;
+            var device = _driver.Pad(_padId);
+            var state = device.State;
+            float lt = remote ? state.leftTrigger : local.Axes[4];
+            float rt = remote ? state.rightTrigger : local.Axes[5];
+            Field<VisualElement>("pad-controls").SetEnabled(!remote);
+            Field<Button>("release-pad").SetEnabled(!remote && local.Held);
+            for (int i = 0, count = _localPads.Length; i < count; i++)
+            {
+                int id = i + 1;
+                var panel = _localPads[i];
+                var selector = panel.Selector;
+                bool held = remote ? _driver.Pad(id).Input.Held : panel.Held;
+                selector.EnableInClassList("on", id == _padId);
+                if (selector.ClassListContains("held") != held)
+                {
+                    selector.EnableInClassList("held", held);
+                    selector.text = held ? $"P{id} · 输入中" : $"P{id}";
+                }
+            }
             foreach (var key in _padKeys)
             {
                 bool pressed = key.name switch
                 {
-                    "LT" => axes[4] > 0,
-                    "RT" => axes[5] > 0,
-                    _ => remote ? _driver.Buttons.Contains(key.name) : _buttons.Contains(key.name)
+                    "LT" => lt > 0,
+                    "RT" => rt > 0,
+                    _ => remote ? device.Pressed((GamepadButton)key.userData) : local.Buttons.Contains(key.name)
                 };
-                if (!remote && _highlightUntil.TryGetValue(key.name, out double until) && Now < until)
+                // 轻触只延长所属手柄的本地反馈，远程状态始终以实际投递为准。
+                if (!remote && local.HighlightUntil.TryGetValue(key.name, out double until) && Now < until)
                     pressed = true;
                 key.EnableInClassList("down", pressed);
             }
@@ -549,43 +657,49 @@ namespace TControl
             {
                 var stick = Field<VisualElement>("stick" + i);
                 var thumb = stick.Q<VisualElement>("thumb");
-                float x = axes[i * 2];
-                float y = axes[i * 2 + 1];
+                var position = i == 0 ? state.leftStick : state.rightStick;
+                float x = remote ? position.x : local.Axes[i * 2];
+                float y = remote ? position.y : local.Axes[i * 2 + 1];
                 stick.EnableInClassList("engaged", x != 0 || y != 0);
                 thumb.style.left = Length.Percent(14 + 32 * x);
                 thumb.style.top = Length.Percent(14 - 32 * y);
                 stick.tooltip = $"{x:F2}, {y:F2}";
             }
-            Field<Slider>("lt").SetValueWithoutNotify(axes[4]);
-            Field<Slider>("rt").SetValueWithoutNotify(axes[5]);
+            Field<Slider>("lt").SetValueWithoutNotify(lt);
+            Field<Slider>("rt").SetValueWithoutNotify(rt);
         }
 
         // 模拟连续扳机值。
         private void Trigger(int index, float value)
         {
-            if (ExternalInput || _driver.Playing)
+            if (RemotePad)
                 return;
-            _axes[index] = value;
+            LocalPad.Axes[index] = value;
             SendPad();
         }
 
         // 扳机和面键共用按压与锁定逻辑。
         private void PadButton(string name, bool down)
         {
-            bool locked = Field<Toggle>("lock").value;
+            if (RemotePad)
+                return;
+            var pad = LocalPad;
+            bool locked = pad.Locked;
             if (down && !locked)
-                _highlightUntil[name] = Now + .10;
+                pad.HighlightUntil[name] = Now + .10;
             if (!down && locked)
                 return;
             if (name is "LT" or "RT")
             {
                 int index = name == "LT" ? 4 : 5;
-                Trigger(index, down && (!locked || _axes[index] == 0) ? 1 : 0);
+                // 锁定时再次点击已按下的扳机会释放，普通模式松手就释放。
+                Trigger(index, down && (!locked || pad.Axes[index] == 0) ? 1 : 0);
                 return;
             }
-            if (down && (!locked || !_buttons.Remove(name)))
-                _buttons.Add(name);
-            if (!down && !_buttons.Remove(name))
+            // 普通模式按下即加入，锁定时按下已持有的按钮则只移除。
+            if (down && (!locked || !pad.Buttons.Remove(name)))
+                pad.Buttons.Add(name);
+            if (!down && !pad.Buttons.Remove(name))
                 return;
             SendPad();
         }
@@ -593,22 +707,26 @@ namespace TControl
         // 按摇杆实际直径处理死区、回中和锁定。
         private void Stick(VisualElement socket, Vector2 point, int axis, bool up)
         {
+            if (RemotePad)
+                return;
             var center = socket.contentRect.center;
             if (center.x <= 0)
                 return;
             var offset = Vector2.ClampMagnitude((point - center) / center.x, 1);
-            if (offset.magnitude < Field<Slider>("dead").value || (up && !Field<Toggle>("lock").value))
+            var pad = LocalPad;
+            // 死区内或未锁定时松手均回中，其他情况保留当前偏移。
+            if (offset.magnitude < pad.DeadZone || (up && !pad.Locked))
                 offset = Vector2.zero;
-            _axes[axis] = offset.x;
-            _axes[axis + 1] = -offset.y;
+            pad.Axes[axis] = offset.x;
+            pad.Axes[axis + 1] = -offset.y;
             if (up)
             {
                 SendPad();
                 return;
             }
             DisplayPad();
-            if (!RemotePad && EditorApplication.isPlaying && !EditorApplication.isPaused)
-                _driver.SendStick(_axes);
+            if (EditorApplication.isPlaying && !EditorApplication.isPaused)
+                _driver.SendStick(_padId, pad.Axes);
         }
 
         // 采集手指在纯黑屏幕内的位置。边框不参与坐标变换。
@@ -749,7 +867,7 @@ namespace TControl
                     });
             }
             next.Batches = next.Batches
-                .Where(b => b.Touches.Length > 0 || b.Keys != null || b.Axes != null || b.Buttons != null)
+                .Where(b => b.Touches.Length > 0 || b.Keys != null || b.HasPadInput)
                 .OrderBy(b => b.TUs)
                 .ToList();
             if (next.Batches.Count == 0)

@@ -182,7 +182,15 @@
             </ui:VisualElement>
         </ui:VisualElement>
         <ui:VisualElement name="gamepad" class="tools">
-            <ui:VisualElement class="row center">
+            <ui:VisualElement name="pad-slots" class="row center">
+                <ui:Button name="pad-1" text="P1" class="pad-slot on"/>
+                <ui:Button name="pad-2" text="P2" class="pad-slot"/>
+                <ui:Button name="pad-3" text="P3" class="pad-slot"/>
+                <ui:Button name="pad-4" text="P4" class="pad-slot"/>
+                <ui:VisualElement class="divider"/>
+                <ui:Button name="release-pad" text="释放当前手柄" tooltip="让当前手柄的按键、摇杆和扳机复位，其他手柄保持不变"/>
+            </ui:VisualElement>
+            <ui:VisualElement name="pad-controls" class="row center">
                 <ui:Toggle name="lock" label="锁定轴与按键" />
                 <ui:Slider name="dead" label="死区" low-value="0" high-value="0.6" value="0.12"/>
                 <ui:Label name="LeftStick" text="L3" class="pad-key press"/>

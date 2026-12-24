@@ -5,21 +5,119 @@ using UnityEditor;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.LowLevel;
-using UnityEngine.Pool;
 using Phase = UnityEngine.InputSystem.TouchPhase;
 
 namespace TControl
 {
+    internal sealed class VirtualPad
+    {
+        // 此槽位最近投递的完整快照，未发送的批次不影响回读。
+        internal readonly PadInput Input;
+        // 当前会话按需注册的独立设备。
+        internal Gamepad Device { get; private set; }
+        // 经过单位圆限制和扳机按键转换后的实际投递目标。
+        internal GamepadState State { get; private set; }
+
+        // 为每个编号准备独立的初始快照，不提前注册设备。
+        internal VirtualPad(int id)
+        {
+            Input = new PadInput { Id = id, Buttons = Array.Empty<string>(), Axes = new float[6] };
+        }
+
+        // 场景可按设备名称识别手柄，不依赖 Gamepad.current 或设备加入顺序。
+        internal void Prepare() => Device ??= InputSystem.AddDevice<Gamepad>($"TControlP{Input.Id}");
+
+        // 合并本手柄的部分变化，并将完整设备状态放入本次输入更新。
+        internal void Apply(PadInput change)
+        {
+            Input.Merge(change);
+            var axes = Input.Axes;
+            var state = new GamepadState
+            {
+                leftStick = Vector2.ClampMagnitude(new Vector2(axes[0], axes[1]), 1),
+                rightStick = Vector2.ClampMagnitude(new Vector2(axes[2], axes[3]), 1),
+                leftTrigger = axes[4],
+                rightTrigger = axes[5]
+            };
+            foreach (string name in Input.Buttons)
+            {
+                var button = Clip.Parse<GamepadButton>(name);
+                // 扳机的枚举值位于数字按键掩码之外，点按时按满量程发送。
+                if (button == GamepadButton.LeftTrigger)
+                {
+                    state.leftTrigger = 1;
+                }
+                else if (button == GamepadButton.RightTrigger)
+                {
+                    state.rightTrigger = 1;
+                }
+                else
+                {
+                    state = state.WithButton(button);
+                }
+            }
+            State = state;
+            Device.MakeCurrent();
+            InputSystem.QueueStateEvent(Device, state);
+        }
+
+        // 面板反馈与设备校验共用数字按键位，同一按键的不同枚举别名对应同一位。
+        internal bool Pressed(GamepadButton button) => (State.buttons & (1u << (int)button)) != 0;
+
+        // 按标准手柄的连续数字按键位逐位回读，包含释放和未变化的按键。
+        internal bool Matches()
+        {
+            if (Device == null)
+                return true;
+            if (!Device.added)
+                return false;
+            for (int bit = (int)GamepadButton.DpadUp; bit <= (int)GamepadButton.Select; bit++)
+            {
+                var button = (GamepadButton)bit;
+                if (Device[button].isPressed != Pressed(button))
+                    return false;
+            }
+            const float tolerance = .01f;
+            // 摇杆和扳机均比较未处理值，避免游戏的死区设置影响回执。
+            return Vector2.Distance(Device.leftStick.ReadUnprocessedValue(), State.leftStick) <= tolerance
+                && Vector2.Distance(Device.rightStick.ReadUnprocessedValue(), State.rightStick) <= tolerance
+                && Mathf.Abs(Device.leftTrigger.ReadUnprocessedValue() - State.leftTrigger) <= tolerance
+                && Mathf.Abs(Device.rightTrigger.ReadUnprocessedValue() - State.rightTrigger) <= tolerance;
+        }
+
+        // 循环回放保留设备身份，只将状态复位。
+        internal void Reset()
+        {
+            if (Device?.added == true)
+                InputSystem.ResetDevice(Device, true);
+            State = default;
+            Input.Buttons = Array.Empty<string>();
+            Input.Axes = new float[6];
+        }
+
+        // 结束会话时仅移除本槽位创建的设备。
+        internal void Remove()
+        {
+            if (Device?.added == true)
+                InputSystem.RemoveDevice(Device);
+            Device = null;
+        }
+    }
+
     internal sealed class Driver
     {
         // 已投递的活动指。
         internal readonly Dictionary<int, Contact> Fingers = new();
         // 按键快照。
         internal string[] Keys = Array.Empty<string>();
-        // 手柄快照。
-        internal string[] Buttons = Array.Empty<string>();
-        // 摇杆与扳机。
-        internal float[] Axes = new float[6];
+        // 兼容旧状态查询，顶层手柄字段只反映 P1。
+        internal string[] Buttons => _pads[0].Input.Buttons;
+        // P1 的摇杆与扳机。
+        internal float[] Axes => _pads[0].Input.Axes;
+        // 对外只报告本会话已创建的手柄，按编号排序。
+        internal IEnumerable<PadInput> Gamepads => _pads
+            .Where(pad => pad.Device != null)
+            .Select(pad => pad.Input);
         // 最近一次输入更新的帧号。
         internal int Frame;
         // 下一批索引。
@@ -36,8 +134,6 @@ namespace TControl
         private bool _taskPlayback;
         // 本轮回读前的键盘状态，用于检查已抬起的键。
         private string[] _previousKeys = Array.Empty<string>();
-        // 本轮回读前的手柄状态，用于检查已抬起的按钮。
-        private string[] _previousButtons = Array.Empty<string>();
         // 第一次投递的游戏帧。
         internal int FirstFrame { get; private set; }
         // 本轮已经回读的输入更新次数。
@@ -51,13 +147,16 @@ namespace TControl
         // 实时批次。
         private readonly Queue<Batch> _pending = new();
         // 合并同一输入更新前的连续摇杆位移，按钮和扳机边沿保持独立。
-        private Batch _stickMotion;
+        private PadInput _stickMotion;
         // 包含排队事件的活动指。
         private readonly HashSet<int> _planned = new();
         // 本会话键盘。
         private Keyboard _keyboard;
-        // 本会话手柄。
-        private Gamepad _pad;
+        // 窗口、实时输入和回放共享同一组按编号隔离的手柄。
+        private readonly VirtualPad[] _pads = Enumerable
+            .Range(1, PadInput.MaxCount)
+            .Select(id => new VirtualPad(id))
+            .ToArray();
         // 本会话触屏。
         private Touchscreen _screen;
         // 原输入路由。
@@ -84,6 +183,9 @@ namespace TControl
         private long _time;
         internal bool Playing => _clip != null;
         internal bool Active { get; private set; }
+
+        // 获取指定手柄最近投递的状态，供窗口切换预览。
+        internal VirtualPad Pad(int id) => _pads[id - 1];
 
         // 建立临时输入路由，不修改已有设备和 Action 过滤器。
         private void Start()
@@ -115,7 +217,6 @@ namespace TControl
             AppliedCount = 0;
             FirstMismatch = null;
             _previousKeys = Array.Empty<string>();
-            _previousButtons = Array.Empty<string>();
             Result = "Running";
         }
 
@@ -131,7 +232,9 @@ namespace TControl
         // 高频轨迹允许在同一游戏更新内追赶，按键边沿和触点生命周期必须分开处理。
         private static bool Motion(Batch batch)
         {
-            if (batch.Keys != null || batch.Buttons != null || batch.Axes != null)
+            if (batch.Keys != null)
+                return false;
+            if (batch.HasPadInput)
                 return false;
             foreach (var touch in batch.Touches)
                 if (touch.Phase != "moved")
@@ -142,7 +245,6 @@ namespace TControl
         // 整批校验成功后才接受实时输入。
         internal void Send(Batch batch)
         {
-            _stickMotion = null;
             if (Playing || _pending.Count >= 512)
                 throw new InvalidOperationException("正在播放或实时队列已满");
             var probe = new Clip();
@@ -154,22 +256,31 @@ namespace TControl
             probe.Batches.Add(batch);
             probe.Check(_screen?.touches.Count ?? 10, false);
             Start();
-            Prepare(batch);
+            try
+            {
+                Prepare(batch);
+            }
+            catch
+            {
+                Stop();
+                throw;
+            }
+            _stickMotion = null;
             foreach (var touch in batch.Touches)
                 Clip.Transition(_planned, touch.Id, touch.Phase);
             _pending.Enqueue(batch);
         }
 
         // 仅面板摇杆使用覆盖式采样，其余来源维持原始批次语义。
-        internal void SendStick(float[] axes)
+        internal void SendStick(int id, float[] axes)
         {
-            if (_stickMotion != null)
+            if (_stickMotion?.Id == id)
             {
                 Array.Copy(axes, _stickMotion.Axes, axes.Length);
                 return;
             }
-            var motion = new Batch { Axes = (float[])axes.Clone() };
-            Send(motion);
+            var motion = new PadInput { Id = id, Axes = (float[])axes.Clone() };
+            Send(new Batch { Gamepads = new[] { motion } });
             _stickMotion = motion;
         }
 
@@ -178,8 +289,11 @@ namespace TControl
         {
             if (batch.Keys != null)
                 _keyboard ??= InputSystem.AddDevice<Keyboard>();
-            if (batch.Buttons != null || batch.Axes != null)
-                _pad ??= InputSystem.AddDevice<Gamepad>();
+            if (batch.HasPadInput)
+            {
+                foreach (var input in batch.PadInputs())
+                    _pads[input.Id - 1].Prepare();
+            }
             if (batch.Touches.Length > 0)
                 _screen ??= InputSystem.AddDevice<Touchscreen>();
         }
@@ -278,28 +392,20 @@ namespace TControl
         // 将一批变化放入同一次游戏输入更新。
         private void Apply(Batch batch)
         {
-            if (_stickMotion == batch)
-                _stickMotion = null;
             if (batch.Keys != null)
             {
                 Keys = batch.Keys;
                 _keyboard.MakeCurrent();
                 InputSystem.QueueStateEvent(_keyboard, new KeyboardState(Keys.Select(Clip.Parse<Key>).ToArray()));
             }
-            if (batch.Axes != null || batch.Buttons != null)
+            if (batch.HasPadInput)
             {
-                Buttons = batch.Buttons ?? Buttons;
-                Axes = batch.Axes ?? Axes;
-                var state = new GamepadState
+                foreach (var input in batch.PadInputs())
                 {
-                    leftStick = Vector2.ClampMagnitude(new Vector2(Axes[0], Axes[1]), 1),
-                    rightStick = Vector2.ClampMagnitude(new Vector2(Axes[2], Axes[3]), 1),
-                    leftTrigger = Axes[4], rightTrigger = Axes[5]
-                };
-                foreach (string button in Buttons)
-                    state = state.WithButton(Clip.Parse<GamepadButton>(button));
-                _pad.MakeCurrent();
-                InputSystem.QueueStateEvent(_pad, state);
+                    if (input == _stickMotion)
+                        _stickMotion = null;
+                    _pads[input.Id - 1].Apply(input);
+                }
             }
             foreach (var touch in batch.Touches)
             {
@@ -331,13 +437,13 @@ namespace TControl
             Frame = Time.frameCount;
             var contacts = _screen?.touches.Where(t => t.press.isPressed)
                 .Select(t => t.touchId.ReadValue()).ToArray() ?? Array.Empty<int>();
+            // 全部已注册手柄、键盘和触点都符合预期时，本次更新才算匹配。
             bool matched = Keys.All(k => _keyboard[Clip.Parse<Key>(k)].isPressed)
-                && Buttons.All(k => _pad[Clip.Parse<GamepadButton>(k)].isPressed)
+                && Array.TrueForAll(_pads, pad => pad.Matches())
                 && contacts.Length == Fingers.Count && contacts.All(Fingers.ContainsKey);
             if (_taskPlayback)
-                matched = matched && ReleasesAndAxesMatch();
+                matched = matched && KeyReleasesMatch();
             _previousKeys = Keys;
-            _previousButtons = Buttons;
             ReadUpdates++;
             ReadIndex = AppliedCount;
             if (!matched)
@@ -348,8 +454,8 @@ namespace TControl
                 Receipts.Dequeue();
         }
 
-        // 回读任务实际释放的键和按钮，并验证已裁剪的手柄轴目标。
-        private bool ReleasesAndAxesMatch()
+        // 检查任务中上次按下而本次已释放的键。
+        private bool KeyReleasesMatch()
         {
             foreach (string name in _previousKeys)
             {
@@ -358,23 +464,7 @@ namespace TControl
                     return false;
             }
 
-            if (_pad == null)
-                return true;
-            foreach (string name in _previousButtons)
-            {
-                var button = Clip.Parse<GamepadButton>(name);
-                if (_pad[button].isPressed && !Buttons.Any(current => Clip.Parse<GamepadButton>(current) == button))
-                    return false;
-            }
-
-            const float tolerance = 0.01f;
-            var left = Vector2.ClampMagnitude(new Vector2(Axes[0], Axes[1]), 1);
-            var right = Vector2.ClampMagnitude(new Vector2(Axes[2], Axes[3]), 1);
-            // 所有回读值均与虚拟设备实际写入的未处理值比较。
-            return Vector2.Distance(_pad.leftStick.ReadUnprocessedValue(), left) <= tolerance
-                && Vector2.Distance(_pad.rightStick.ReadUnprocessedValue(), right) <= tolerance
-                && Mathf.Abs(_pad.leftTrigger.ReadUnprocessedValue() - Axes[4]) <= tolerance
-                && Mathf.Abs(_pad.rightTrigger.ReadUnprocessedValue() - Axes[5]) <= tolerance;
+            return true;
         }
 
         // 重置自建设备以触发按键和触摸取消。
@@ -382,12 +472,11 @@ namespace TControl
         {
             if (_keyboard?.added == true)
                 InputSystem.ResetDevice(_keyboard, true);
-            if (_pad?.added == true)
-                InputSystem.ResetDevice(_pad, true);
+            foreach (var pad in _pads)
+                pad.Reset();
             if (_screen?.added == true)
                 InputSystem.ResetDevice(_screen, true);
-            Keys = Buttons = Array.Empty<string>();
-            Axes = new float[6];
+            Keys = Array.Empty<string>();
             Fingers.Clear();
             _planned.Clear();
             _pending.Clear();
@@ -413,15 +502,14 @@ namespace TControl
                 ResetDevices();
                 if (_keyboard?.added == true)
                     InputSystem.RemoveDevice(_keyboard);
-                if (_pad?.added == true)
-                    InputSystem.RemoveDevice(_pad);
+                foreach (var pad in _pads)
+                    pad.Remove();
                 if (_screen?.added == true)
                     InputSystem.RemoveDevice(_screen);
             }
             finally
             {
                 _keyboard = null;
-                _pad = null;
                 _screen = null;
                 InputSystem.settings.editorInputBehaviorInPlayMode = _routing;
                 InputSystem.settings.backgroundBehavior = _background;
